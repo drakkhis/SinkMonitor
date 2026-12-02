@@ -69,6 +69,9 @@ public:
 		uint64 SinkUniqueId,
 		const FVector& SinkWorldLocation);
 
+	/** Enqueues one Dimensional Depot upload event from any simulation/game thread. */
+	void EnqueueDepotUploadFromAnyThread(TSubclassOf<UFGItemDescriptor> ItemClass);
+
 	/** Refreshes the catalog of all valid solid sinkable items (vanilla + modded). */
 	UFUNCTION(BlueprintCallable, Category = "SinkMonitor")
 	void RefreshSinkableCatalog();
@@ -184,24 +187,42 @@ private:
 	void UnregisterFactoryTickHandler();
 	void RebuildReplicatedSnapshot();
 	void RebuildClientLookupCaches();
+	void RefreshSinkMaxRatesCache();
+	void RefreshDepotUploaderCountsCache();
+	void ComputeAuthorityMaxSinkRates(
+		UClass* RawClass,
+		int64 SourceElapsed,
+		float& OutMax1m,
+		float& OutMax5m,
+		float& OutMax10m,
+		int32& OutActiveSinkCount) const;
+	void PopulateItemEntry(
+		UClass* RawClass,
+		const FCatalogItemMeta& Meta,
+		FSinkableItemEntry& OutEntry) const;
 	void RegisterCatalogItem(
 		TSubclassOf<UFGItemDescriptor> ItemClass,
 		int32 PointValue,
-		EResourceSinkTrack SinkTrack);
+		EResourceSinkTrack SinkTrack,
+		bool bAllowNonSinkable = false);
 	void RestoreSavedRecords();
 	void BindSchematicDelegate();
 	void SyncTerminalSchematicUnlock();
 	void HandleDelayedInitSync();
 
 	TQueue<FSinkQueuedEvent, EQueueMode::Mpsc> PendingSinkEvents;
+	TQueue<TSubclassOf<UFGItemDescriptor>, EQueueMode::Mpsc> PendingDepotUploadEvents;
 
 	TArray<FCatalogItemMeta> CatalogList;
 	TMap<UClass*, int32> CatalogIndexByClass;
 
 	SinkMonitorCore::TSinkRateTracker<UClass*> ItemTracker;
 	SinkMonitorCore::TSinkRateTracker<FSinkSourceKey, FSinkSourceKeyHash> SourceTracker;
+	SinkMonitorCore::TSinkRateTracker<UClass*> DepotTracker;
 	TMap<UClass*, TArray<uint64>> ActiveSinkIdsByItem;
 	TMap<TPair<UClass*, uint64>, FSinkSourceRuntimeMeta> SourceMetaMap;
+	TMap<uint64, float> SinkMaxRateByUniqueId;
+	TMap<UClass*, int32> DepotUploaderCountByItem;
 
 	/** Strong GC-rooted references for every tracked/cataloged descriptor class. */
 	UPROPERTY(Transient)

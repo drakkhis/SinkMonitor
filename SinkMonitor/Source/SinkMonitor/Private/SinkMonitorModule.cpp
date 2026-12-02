@@ -2,6 +2,8 @@
 
 #include "Buildables/FGBuildableResourceSink.h"
 #include "Engine/World.h"
+#include "FGCentralStorageSubsystem.h"
+#include "FGInventoryComponent.h"
 #include "FGResourceSinkSubsystem.h"
 #include "Misc/CoreMiscDefines.h"
 #include "Patching/NativeHookManager.h"
@@ -103,6 +105,32 @@ void HandleResourceSinkAddPointsAfter(
 			GThreadActiveSinkContext.SinkWorldLocation);
 	}
 }
+
+void HandleCentralStorageUploadItem(
+	TCallScope<bool(*)(AFGCentralStorageSubsystem*, UFGInventoryComponent*, int32)>& Scope,
+	AFGCentralStorageSubsystem* CentralStorageSub,
+	UFGInventoryComponent* InventoryComponent,
+	int32 SlotIndexToRemoveFrom)
+{
+	TSubclassOf<UFGItemDescriptor> ItemClass;
+	if (InventoryComponent && SlotIndexToRemoveFrom >= 0)
+	{
+		FInventoryStack Stack;
+		if (InventoryComponent->GetStackFromIndex(SlotIndexToRemoveFrom, Stack))
+		{
+			ItemClass = Stack.Item.GetItemClass();
+		}
+	}
+
+	const bool bUploaded = Scope(CentralStorageSub, InventoryComponent, SlotIndexToRemoveFrom);
+	if (bUploaded && ItemClass && CentralStorageSub && CentralStorageSub->HasAuthority())
+	{
+		if (ASinkMonitorSubsystem* MonitorSub = ASinkMonitorSubsystem::GetAuthorityInstanceThreadSafe(CentralStorageSub->GetWorld()))
+		{
+			MonitorSub->EnqueueDepotUploadFromAnyThread(ItemClass);
+		}
+	}
+}
 } // namespace
 
 void FSinkMonitorModule::StartupModule()
@@ -120,7 +148,12 @@ void FSinkMonitorModule::StartupModule()
 			AddPoints_ThreadSafe,
 			&HandleResourceSinkAddPointsAfter);
 
-		UE_LOG(LogSinkMonitor, Log, TEXT("SinkMonitor native AWESOME Sink telemetry hooks installed."));
+		DepotUploadHookHandle = SUBSCRIBE_UOBJECT_METHOD(
+			AFGCentralStorageSubsystem,
+			UploadItemFromInventoryToCentralStorage,
+			&HandleCentralStorageUploadItem);
+
+		UE_LOG(LogSinkMonitor, Log, TEXT("SinkMonitor native AWESOME Sink & Dimensional Depot telemetry hooks installed."));
 	}
 	else
 	{
@@ -165,6 +198,13 @@ void FSinkMonitorModule::ShutdownModule()
 				AFGResourceSinkSubsystem,
 				AddPoints_ThreadSafe,
 				AddPointsAfterHookHandle);
+		}
+		if (DepotUploadHookHandle.IsValid())
+		{
+			UNSUBSCRIBE_UOBJECT_METHOD(
+				AFGCentralStorageSubsystem,
+				UploadItemFromInventoryToCentralStorage,
+				DepotUploadHookHandle);
 		}
 	}
 }

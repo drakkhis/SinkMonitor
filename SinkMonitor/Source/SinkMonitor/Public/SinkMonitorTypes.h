@@ -27,7 +27,8 @@ enum class ESinkMonitorSortMode : uint8
 	PointsPerMinDesc UMETA(DisplayName = "Points/Min (High -> Low)"),
 	PointValueDesc UMETA(DisplayName = "Point Value (High -> Low)"),
 	NameAsc UMETA(DisplayName = "Name (A -> Z)"),
-	TotalSunkDesc UMETA(DisplayName = "Total Sunk (High -> Low)")
+	TotalSunkDesc UMETA(DisplayName = "Total Sunk (High -> Low)"),
+	DepotRateDesc UMETA(DisplayName = "Depot Upload Rate (High -> Low)")
 };
 
 /**
@@ -60,6 +61,9 @@ struct SINKMONITOR_API FSinkActiveSourceInfo
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float ItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float SecondsSinceLastSunk = 0.0f;
@@ -109,6 +113,27 @@ struct SINKMONITOR_API FSinkableItemEntry
 	float ItemsPerMin10m = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	int32 DepotUploaderCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float CurrentPointsPerMin = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
@@ -156,6 +181,34 @@ struct SINKMONITOR_API FSinkableItemEntry
 			return CurrentPointsPerMin;
 		}
 	}
+
+	float GetMaxSinkItemsPerMin(ESinkMonitorAvgWindow Window) const
+	{
+		switch (Window)
+		{
+		case ESinkMonitorAvgWindow::FiveMinutes:
+			return MaxSinkItemsPerMin5m;
+		case ESinkMonitorAvgWindow::TenMinutes:
+			return MaxSinkItemsPerMin10m;
+		case ESinkMonitorAvgWindow::OneMinute:
+		default:
+			return MaxSinkItemsPerMin;
+		}
+	}
+
+	float GetDepotItemsPerMin(ESinkMonitorAvgWindow Window) const
+	{
+		switch (Window)
+		{
+		case ESinkMonitorAvgWindow::FiveMinutes:
+			return DepotItemsPerMin5m;
+		case ESinkMonitorAvgWindow::TenMinutes:
+			return DepotItemsPerMin10m;
+		case ESinkMonitorAvgWindow::OneMinute:
+		default:
+			return DepotItemsPerMin;
+		}
+	}
 };
 
 /**
@@ -177,6 +230,27 @@ struct SINKMONITOR_API FSinkReplicatedItemStat
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float ItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float DepotItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	int32 DepotUploaderCount = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	int64 SessionTotalSunk = 0;
@@ -213,6 +287,9 @@ struct SINKMONITOR_API FSinkReplicatedSourceEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float ItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float MaxSinkItemsPerMin = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float SecondsSinceLastSunk = 0.0f;

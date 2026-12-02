@@ -6,6 +6,7 @@
 #include "UI/FGInteractWidget.h"
 #include "SinkMonitorInteractWidget.generated.h"
 
+class AFGCentralStorageSubsystem;
 class ASinkMonitorSubsystem;
 class UTexture2D;
 
@@ -49,7 +50,11 @@ private:
 	void RefreshData();
 	void RebuildOrUpdateRows(const TArray<FSinkableItemEntry>& FilteredItems);
 	bool DoesRowOrderMatch(const TArray<FSinkableItemEntry>& FilteredItems) const;
-	void UpdateRowVisuals(FItemRowWidgets& Row, const FSinkableItemEntry& Entry, bool bSelected);
+	void UpdateRowVisuals(
+		FItemRowWidgets& Row,
+		const FSinkableItemEntry& Entry,
+		bool bSelected,
+		AFGCentralStorageSubsystem* CentralSub = nullptr);
 	void UpdateDetailPanel(const TArray<FSinkableItemEntry>& AllItems);
 	void UpdateFilterAndSortVisuals();
 
@@ -84,11 +89,12 @@ private:
 
 	TSharedPtr<SBorder> TrackBtnBorders[3];
 	TSharedPtr<STextBlock> TrackBtnTexts[3];
-	TSharedPtr<SBorder> SortBtnBorders[5];
-	TSharedPtr<STextBlock> SortBtnTexts[5];
+	TSharedPtr<SBorder> SortBtnBorders[6];
+	TSharedPtr<STextBlock> SortBtnTexts[6];
 	TSharedPtr<SBorder> AvgWindowBtnBorders[3];
 	TSharedPtr<STextBlock> AvgWindowBtnTexts[3];
 	TSharedPtr<STextBlock> RateColumnHeaderText;
+	TSharedPtr<STextBlock> DepotColumnHeaderText;
 
 	TSharedPtr<SImage> DetailIconImage;
 	TSharedPtr<FSlateBrush> DetailIconBrush;
@@ -103,6 +109,9 @@ private:
 	TSharedPtr<STextBlock> DetailRatePerMinText;
 	TSharedPtr<STextBlock> DetailPointsLabelText;
 	TSharedPtr<STextBlock> DetailPointsPerMinText;
+	TSharedPtr<STextBlock> DetailDepotRateLabelText;
+	TSharedPtr<STextBlock> DetailDepotRateText;
+	TSharedPtr<STextBlock> DetailDepotStorageText;
 	TSharedPtr<STextBlock> DetailSessionTotalText;
 	TSharedPtr<STextBlock> DetailLifetimeTotalText;
 	TSharedPtr<STextBlock> DetailActiveSinksHeaderText;

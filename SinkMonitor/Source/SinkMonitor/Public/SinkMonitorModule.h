@@ -25,4 +25,5 @@ public:
 private:
 	FDelegateHandle CollectInputHookHandle;
 	FDelegateHandle AddPointsAfterHookHandle;
+	FDelegateHandle DepotUploadHookHandle;
 };

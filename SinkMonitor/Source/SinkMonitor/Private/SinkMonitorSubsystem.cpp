@@ -1,6 +1,13 @@
 #include "SinkMonitorSubsystem.h"
 
+#include "Buildables/FGBuildableConveyorBase.h"
+#include "Buildables/FGBuildableResourceSink.h"
+#include "Buildables/FGCentralStorageContainer.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "FGCentralStorageSubsystem.h"
+#include "FGFactoryConnectionComponent.h"
+#include "FGInventoryComponent.h"
 #include "FGPlayerController.h"
 #include "FGRecipeManager.h"
 #include "FGResourceSinkSubsystem.h"
@@ -36,6 +43,47 @@ std::size_t ResolveTrackerWindowSeconds(ESinkMonitorAvgWindow AvgWindow)
 	default:
 		return SinkMonitorCore::kShortWindowSeconds;
 	}
+}
+
+float ComputeSinkMaxInputRatePerMin(const AFGBuildableResourceSink* SinkActor)
+{
+	if (!IsValid(SinkActor))
+	{
+		return 0.0f;
+	}
+
+	float TotalMaxItemsPerMin = 0.0f;
+	const TArray<UFGFactoryConnectionComponent*> Connections = SinkActor->GetConnectionComponents();
+	for (const UFGFactoryConnectionComponent* Conn : Connections)
+	{
+		if (!Conn || Conn->GetDirection() != EFactoryConnectionDirection::FCD_INPUT)
+		{
+			continue;
+		}
+
+		const UFGFactoryConnectionComponent* Connected = Conn->GetConnection();
+		if (!Connected)
+		{
+			continue;
+		}
+
+		AActor* Owner = Connected->GetOuterBuildable();
+		if (!Owner)
+		{
+			Owner = Connected->GetOwner();
+		}
+
+		if (const AFGBuildableConveyorBase* Belt = Cast<AFGBuildableConveyorBase>(Owner))
+		{
+			const float SpeedCmPerSec = Belt->GetSpeed();
+			if (SpeedCmPerSec > 0.0f && AFGBuildableConveyorBase::ITEM_SPACING > 0.0f)
+			{
+				TotalMaxItemsPerMin += (SpeedCmPerSec / AFGBuildableConveyorBase::ITEM_SPACING) * 60.0f;
+			}
+		}
+	}
+
+	return TotalMaxItemsPerMin;
 }
 
 const TCHAR* Tier2ResourceSinkSchematicPath =
@@ -336,6 +384,16 @@ void ASinkMonitorSubsystem::EnqueueSunkItemFromFactoryThread(
 	PendingSinkEvents.Enqueue(Event);
 }
 
+void ASinkMonitorSubsystem::EnqueueDepotUploadFromAnyThread(TSubclassOf<UFGItemDescriptor> ItemClass)
+{
+	if (!ItemClass)
+	{
+		return;
+	}
+
+	PendingDepotUploadEvents.Enqueue(ItemClass);
+}
+
 void ASinkMonitorSubsystem::RefreshSinkableCatalog()
 {
 	UWorld* World = GetWorld();
@@ -407,23 +465,32 @@ void ASinkMonitorSubsystem::RefreshSinkableCatalog()
 void ASinkMonitorSubsystem::RegisterCatalogItem(
 	TSubclassOf<UFGItemDescriptor> ItemClass,
 	int32 PointValue,
-	EResourceSinkTrack SinkTrack)
+	EResourceSinkTrack SinkTrack,
+	bool bAllowNonSinkable)
 {
 	UClass* RawClass = ItemClass.Get();
-	if (!RawClass || RawClass->HasAnyClassFlags(CLASS_Abstract) || PointValue <= 0)
+	if (!RawClass || RawClass->HasAnyClassFlags(CLASS_Abstract))
 	{
 		return;
 	}
 
-	if (UFGItemDescriptor::GetForm(ItemClass) != EResourceForm::RF_SOLID)
+	if (!bAllowNonSinkable && PointValue <= 0)
+	{
+		return;
+	}
+
+	if (!bAllowNonSinkable && UFGItemDescriptor::GetForm(ItemClass) != EResourceForm::RF_SOLID)
 	{
 		return;
 	}
 
 	if (const int32* ExistingIdx = CatalogIndexByClass.Find(RawClass))
 	{
-		CatalogList[*ExistingIdx].PointValue = PointValue;
-		CatalogList[*ExistingIdx].SinkTrack = SinkTrack;
+		if (PointValue > 0)
+		{
+			CatalogList[*ExistingIdx].PointValue = PointValue;
+			CatalogList[*ExistingIdx].SinkTrack = SinkTrack;
+		}
 		return;
 	}
 
@@ -436,12 +503,88 @@ void ASinkMonitorSubsystem::RegisterCatalogItem(
 	FCatalogItemMeta Meta;
 	Meta.ItemClass = ItemClass;
 	Meta.DisplayName = MoveTemp(DisplayName);
-	Meta.PointValue = PointValue;
+	Meta.PointValue = PointValue > 0 ? PointValue : 0;
 	Meta.SinkTrack = SinkTrack;
 
 	const int32 NewIndex = CatalogList.Add(MoveTemp(Meta));
 	CatalogIndexByClass.Add(RawClass, NewIndex);
 	RootedItemClasses.AddUnique(ItemClass);
+}
+
+void ASinkMonitorSubsystem::RefreshSinkMaxRatesCache()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	SinkMaxRateByUniqueId.Reset();
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	for (TActorIterator<AFGBuildableResourceSink> It(World); It; ++It)
+	{
+		AFGBuildableResourceSink* SinkActor = *It;
+		if (!IsValid(SinkActor))
+		{
+			continue;
+		}
+		SinkMaxRateByUniqueId.Add(
+			static_cast<uint64>(SinkActor->GetUniqueID()),
+			ComputeSinkMaxInputRatePerMin(SinkActor));
+	}
+}
+
+void ASinkMonitorSubsystem::RefreshDepotUploaderCountsCache()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	DepotUploaderCountByItem.Reset();
+	UWorld* World = GetWorld();
+	AFGCentralStorageSubsystem* CentralSub = World ? AFGCentralStorageSubsystem::Get(World) : nullptr;
+	if (!CentralSub)
+	{
+		return;
+	}
+
+	const TArray<AFGCentralStorageContainer*> Containers = CentralSub->GetCentralStorageContainers();
+	for (AFGCentralStorageContainer* Container : Containers)
+	{
+		if (!IsValid(Container))
+		{
+			continue;
+		}
+
+		UFGInventoryComponent* Inv = Container->GetStorageInventory();
+		if (!Inv)
+		{
+			continue;
+		}
+
+		TSet<UClass*> SeenInContainer;
+		const int32 NumSlots = Inv->GetSizeLinear();
+		for (int32 SlotIdx = 0; SlotIdx < NumSlots; ++SlotIdx)
+		{
+			FInventoryStack Stack;
+			if (!Inv->GetStackFromIndex(SlotIdx, Stack) || !Stack.HasItems())
+			{
+				continue;
+			}
+
+			UClass* RawItemClass = Stack.Item.GetItemClass().Get();
+			if (RawItemClass && !SeenInContainer.Contains(RawItemClass))
+			{
+				SeenInContainer.Add(RawItemClass);
+				DepotUploaderCountByItem.FindOrAdd(RawItemClass) += 1;
+			}
+		}
+	}
 }
 
 void ASinkMonitorSubsystem::DrainPendingSinkEvents()
@@ -487,6 +630,34 @@ void ASinkMonitorSubsystem::DrainPendingSinkEvents()
 			SourceMeta.LastSunkWorldTime = NowWorldTime;
 		}
 	}
+
+	TSubclassOf<UFGItemDescriptor> DepotItemClass;
+	while (PendingDepotUploadEvents.Dequeue(DepotItemClass))
+	{
+		UClass* RawClass = DepotItemClass.Get();
+		if (!RawClass)
+		{
+			continue;
+		}
+
+		RootedItemClasses.AddUnique(DepotItemClass);
+
+		if (!CatalogIndexByClass.Contains(RawClass))
+		{
+			int32 Points = 0;
+			EResourceSinkTrack Track = EResourceSinkTrack::RST_Default;
+			if (SinkSubsystem && SinkSubsystem->FindResourceSinkPointsForItem(DepotItemClass, Points, Track) && Points > 0)
+			{
+				RegisterCatalogItem(DepotItemClass, Points, Track);
+			}
+			else
+			{
+				RegisterCatalogItem(DepotItemClass, 0, EResourceSinkTrack::RST_Default, true);
+			}
+		}
+
+		DepotTracker.RecordSunk(RawClass, 1);
+	}
 }
 
 bool ASinkMonitorSubsystem::TickTrackersAndPruneSources(float DeltaSeconds)
@@ -502,8 +673,9 @@ bool ASinkMonitorSubsystem::TickTrackersAndPruneSources(float DeltaSeconds)
 		return false;
 	}
 
-	// Advance SourceTracker in lockstep so item and per-sink elapsed clocks stay aligned.
+	// Advance SourceTracker and DepotTracker in lockstep so elapsed clocks stay aligned.
 	SourceTracker.AdvanceWholeSeconds(WholeSecondsAdvanced);
+	DepotTracker.AdvanceWholeSeconds(WholeSecondsAdvanced);
 
 	const double NowWorldTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	for (auto It = ActiveSinkIdsByItem.CreateIterator(); It; ++It)
@@ -536,6 +708,147 @@ bool ASinkMonitorSubsystem::TickTrackersAndPruneSources(float DeltaSeconds)
 	return true;
 }
 
+void ASinkMonitorSubsystem::ComputeAuthorityMaxSinkRates(
+	UClass* RawClass,
+	int64 SourceElapsed,
+	float& OutMax1m,
+	float& OutMax5m,
+	float& OutMax10m,
+	int32& OutActiveSinkCount) const
+{
+	OutMax1m = 0.0f;
+	OutMax5m = 0.0f;
+	OutMax10m = 0.0f;
+	OutActiveSinkCount = 0;
+
+	const TArray<uint64>* SinkIds = ActiveSinkIdsByItem.Find(RawClass);
+	if (!SinkIds)
+	{
+		return;
+	}
+
+	for (uint64 SinkId : *SinkIds)
+	{
+		const SinkMonitorCore::FItemRateRingBuffer* SrcBuf = SourceTracker.Find(FSinkSourceKey{RawClass, SinkId});
+		if (!SrcBuf)
+		{
+			continue;
+		}
+
+		const float SinkMaxRate = SinkMaxRateByUniqueId.FindRef(SinkId);
+		if (SrcBuf->GetItemsPerMinute1m(SourceElapsed) > 0.0)
+		{
+			OutMax1m += SinkMaxRate;
+		}
+		if (SrcBuf->GetItemsPerMinute5m(SourceElapsed) > 0.0)
+		{
+			OutMax5m += SinkMaxRate;
+		}
+		if (SrcBuf->GetItemsPerMinute10m(SourceElapsed) > 0.0)
+		{
+			OutMax10m += SinkMaxRate;
+			++OutActiveSinkCount;
+		}
+	}
+}
+
+void ASinkMonitorSubsystem::PopulateItemEntry(
+	UClass* RawClass,
+	const FCatalogItemMeta& Meta,
+	FSinkableItemEntry& OutEntry) const
+{
+	OutEntry.ItemClass = Meta.ItemClass;
+	OutEntry.DisplayName = Meta.DisplayName;
+	OutEntry.PointValue = Meta.PointValue;
+	OutEntry.SinkTrack = Meta.SinkTrack;
+
+	if (HasAuthority())
+	{
+		const int64 SessionElapsed = ItemTracker.GetSessionCompletedSeconds();
+		const int64 SourceElapsed = SourceTracker.GetSessionCompletedSeconds();
+		const int64 DepotElapsed = DepotTracker.GetSessionCompletedSeconds();
+
+		if (const SinkMonitorCore::FItemRateRingBuffer* Buffer = ItemTracker.Find(RawClass))
+		{
+			OutEntry.CurrentItemsPerMin = static_cast<float>(Buffer->GetItemsPerMinute1m(SessionElapsed));
+			OutEntry.ItemsPerMin5m = static_cast<float>(Buffer->GetItemsPerMinute5m(SessionElapsed));
+			OutEntry.ItemsPerMin10m = static_cast<float>(Buffer->GetItemsPerMinute10m(SessionElapsed));
+			OutEntry.SessionTotalSunk = Buffer->GetSessionTotal();
+			OutEntry.LifetimeTotalSunk = Buffer->GetLifetimeTotal();
+		}
+		else
+		{
+			OutEntry.CurrentItemsPerMin = 0.0f;
+			OutEntry.ItemsPerMin5m = 0.0f;
+			OutEntry.ItemsPerMin10m = 0.0f;
+			OutEntry.SessionTotalSunk = 0;
+			OutEntry.LifetimeTotalSunk = 0;
+		}
+
+		if (const SinkMonitorCore::FItemRateRingBuffer* DepotBuf = DepotTracker.Find(RawClass))
+		{
+			OutEntry.DepotItemsPerMin = static_cast<float>(DepotBuf->GetItemsPerMinute1m(DepotElapsed));
+			OutEntry.DepotItemsPerMin5m = static_cast<float>(DepotBuf->GetItemsPerMinute5m(DepotElapsed));
+			OutEntry.DepotItemsPerMin10m = static_cast<float>(DepotBuf->GetItemsPerMinute10m(DepotElapsed));
+		}
+		else
+		{
+			OutEntry.DepotItemsPerMin = 0.0f;
+			OutEntry.DepotItemsPerMin5m = 0.0f;
+			OutEntry.DepotItemsPerMin10m = 0.0f;
+		}
+
+		OutEntry.DepotUploaderCount = DepotUploaderCountByItem.FindRef(RawClass);
+		OutEntry.bIsPinned = PinnedItems.Contains(Meta.ItemClass);
+		ComputeAuthorityMaxSinkRates(
+			RawClass,
+			SourceElapsed,
+			OutEntry.MaxSinkItemsPerMin,
+			OutEntry.MaxSinkItemsPerMin5m,
+			OutEntry.MaxSinkItemsPerMin10m,
+			OutEntry.ActiveSinkCount);
+	}
+	else if (const FSinkReplicatedItemStat* Stat = ClientStatsCache.Find(RawClass))
+	{
+		OutEntry.CurrentItemsPerMin = Stat->CurrentItemsPerMin;
+		OutEntry.ItemsPerMin5m = Stat->ItemsPerMin5m;
+		OutEntry.ItemsPerMin10m = Stat->ItemsPerMin10m;
+		OutEntry.MaxSinkItemsPerMin = Stat->MaxSinkItemsPerMin;
+		OutEntry.MaxSinkItemsPerMin5m = Stat->MaxSinkItemsPerMin5m;
+		OutEntry.MaxSinkItemsPerMin10m = Stat->MaxSinkItemsPerMin10m;
+		OutEntry.DepotItemsPerMin = Stat->DepotItemsPerMin;
+		OutEntry.DepotItemsPerMin5m = Stat->DepotItemsPerMin5m;
+		OutEntry.DepotItemsPerMin10m = Stat->DepotItemsPerMin10m;
+		OutEntry.DepotUploaderCount = Stat->DepotUploaderCount;
+		OutEntry.SessionTotalSunk = Stat->SessionTotalSunk;
+		OutEntry.LifetimeTotalSunk = Stat->LifetimeTotalSunk;
+		OutEntry.ActiveSinkCount = Stat->ActiveSinkCount;
+		OutEntry.bIsPinned = Stat->bIsPinned;
+	}
+	else
+	{
+		OutEntry.CurrentItemsPerMin = 0.0f;
+		OutEntry.ItemsPerMin5m = 0.0f;
+		OutEntry.ItemsPerMin10m = 0.0f;
+		OutEntry.MaxSinkItemsPerMin = 0.0f;
+		OutEntry.MaxSinkItemsPerMin5m = 0.0f;
+		OutEntry.MaxSinkItemsPerMin10m = 0.0f;
+		OutEntry.DepotItemsPerMin = 0.0f;
+		OutEntry.DepotItemsPerMin5m = 0.0f;
+		OutEntry.DepotItemsPerMin10m = 0.0f;
+		OutEntry.DepotUploaderCount = 0;
+		OutEntry.SessionTotalSunk = 0;
+		OutEntry.LifetimeTotalSunk = 0;
+		OutEntry.ActiveSinkCount = 0;
+		OutEntry.bIsPinned = false;
+	}
+
+	const float PtsEach = static_cast<float>(OutEntry.PointValue);
+	OutEntry.CurrentPointsPerMin = OutEntry.CurrentItemsPerMin * PtsEach;
+	OutEntry.PointsPerMin5m = OutEntry.ItemsPerMin5m * PtsEach;
+	OutEntry.PointsPerMin10m = OutEntry.ItemsPerMin10m * PtsEach;
+}
+
 void ASinkMonitorSubsystem::RebuildReplicatedSnapshot()
 {
 	if (!HasAuthority())
@@ -543,11 +856,16 @@ void ASinkMonitorSubsystem::RebuildReplicatedSnapshot()
 		return;
 	}
 
+	RefreshSinkMaxRatesCache();
+	RefreshDepotUploaderCountsCache();
+
 	ReplicatedSessionElapsedSeconds = GetSessionElapsedSeconds();
 	ReplicatedItemStats.Reset();
 	ReplicatedActiveSources.Reset();
 
 	const int64 SessionElapsed = ItemTracker.GetSessionCompletedSeconds();
+	const int64 SourceElapsed = SourceTracker.GetSessionCompletedSeconds();
+	const int64 DepotElapsed = DepotTracker.GetSessionCompletedSeconds();
 	for (const TSubclassOf<UFGItemDescriptor>& ItemClass : RootedItemClasses)
 	{
 		UClass* RawClass = ItemClass.Get();
@@ -562,18 +880,40 @@ void ASinkMonitorSubsystem::RebuildReplicatedSnapshot()
 		const float Rate10m = Buffer ? static_cast<float>(Buffer->GetItemsPerMinute10m(SessionElapsed)) : 0.0f;
 		const int64 SessionTotal = Buffer ? Buffer->GetSessionTotal() : 0;
 		const int64 LifetimeTotal = Buffer ? Buffer->GetLifetimeTotal() : 0;
+
+		const SinkMonitorCore::FItemRateRingBuffer* DepotBuf = DepotTracker.Find(RawClass);
+		const float Depot1m = DepotBuf ? static_cast<float>(DepotBuf->GetItemsPerMinute1m(DepotElapsed)) : 0.0f;
+		const float Depot5m = DepotBuf ? static_cast<float>(DepotBuf->GetItemsPerMinute5m(DepotElapsed)) : 0.0f;
+		const float Depot10m = DepotBuf ? static_cast<float>(DepotBuf->GetItemsPerMinute10m(DepotElapsed)) : 0.0f;
+		const int32 UploaderCount = DepotUploaderCountByItem.FindRef(RawClass);
+
 		const bool bPinned = PinnedItems.Contains(ItemClass);
 
-		TArray<FSinkActiveSourceInfo> ItemSources = GetActiveSinksForItem(ItemClass);
-		const int32 ActiveSinkCount = ItemSources.Num();
+		float MaxSink1m = 0.0f;
+		float MaxSink5m = 0.0f;
+		float MaxSink10m = 0.0f;
+		int32 ActiveSinkCount = 0;
+		ComputeAuthorityMaxSinkRates(RawClass, SourceElapsed, MaxSink1m, MaxSink5m, MaxSink10m, ActiveSinkCount);
 
-		if (Rate1m > 0.0f || Rate5m > 0.0f || Rate10m > 0.0f || SessionTotal > 0 || LifetimeTotal > 0 || bPinned || ActiveSinkCount > 0)
+		const bool bAnySinkRate = Rate1m > 0.0f || Rate5m > 0.0f || Rate10m > 0.0f;
+		const bool bAnyDepotActivity = Depot1m > 0.0f || Depot5m > 0.0f || Depot10m > 0.0f || UploaderCount > 0;
+
+		if (bAnySinkRate || bAnyDepotActivity || SessionTotal > 0 || LifetimeTotal > 0 || bPinned || ActiveSinkCount > 0)
 		{
+			TArray<FSinkActiveSourceInfo> ItemSources = GetActiveSinksForItem(ItemClass);
+
 			FSinkReplicatedItemStat Stat;
 			Stat.ItemClass = ItemClass;
 			Stat.CurrentItemsPerMin = Rate1m;
 			Stat.ItemsPerMin5m = Rate5m;
 			Stat.ItemsPerMin10m = Rate10m;
+			Stat.MaxSinkItemsPerMin = MaxSink1m;
+			Stat.MaxSinkItemsPerMin5m = MaxSink5m;
+			Stat.MaxSinkItemsPerMin10m = MaxSink10m;
+			Stat.DepotItemsPerMin = Depot1m;
+			Stat.DepotItemsPerMin5m = Depot5m;
+			Stat.DepotItemsPerMin10m = Depot10m;
+			Stat.DepotUploaderCount = UploaderCount;
 			Stat.SessionTotalSunk = SessionTotal;
 			Stat.LifetimeTotalSunk = LifetimeTotal;
 			Stat.ActiveSinkCount = ActiveSinkCount;
@@ -589,6 +929,7 @@ void ASinkMonitorSubsystem::RebuildReplicatedSnapshot()
 				Entry.ItemsPerMin = ItemSources[i].ItemsPerMin;
 				Entry.ItemsPerMin5m = ItemSources[i].ItemsPerMin5m;
 				Entry.ItemsPerMin10m = ItemSources[i].ItemsPerMin10m;
+				Entry.MaxSinkItemsPerMin = ItemSources[i].MaxSinkItemsPerMin;
 				Entry.SecondsSinceLastSunk = ItemSources[i].SecondsSinceLastSunk;
 				ReplicatedActiveSources.Add(Entry);
 			}
@@ -606,7 +947,12 @@ void ASinkMonitorSubsystem::RebuildClientLookupCaches()
 	{
 		if (Stat.ItemClass)
 		{
-			ClientStatsCache.Add(Stat.ItemClass.Get(), Stat);
+			UClass* RawClass = Stat.ItemClass.Get();
+			ClientStatsCache.Add(RawClass, Stat);
+			if (!CatalogIndexByClass.Contains(RawClass))
+			{
+				RegisterCatalogItem(Stat.ItemClass, 0, EResourceSinkTrack::RST_Default, true);
+			}
 		}
 	}
 
@@ -622,6 +968,7 @@ void ASinkMonitorSubsystem::RebuildClientLookupCaches()
 		Info.ItemsPerMin = Entry.ItemsPerMin;
 		Info.ItemsPerMin5m = Entry.ItemsPerMin5m;
 		Info.ItemsPerMin10m = Entry.ItemsPerMin10m;
+		Info.MaxSinkItemsPerMin = Entry.MaxSinkItemsPerMin;
 		Info.SecondsSinceLastSunk = Entry.SecondsSinceLastSunk;
 		ClientSourcesCache.FindOrAdd(Entry.ItemClass.Get()).Add(Info);
 	}
@@ -644,59 +991,10 @@ TArray<FSinkableItemEntry> ASinkMonitorSubsystem::GetAllSinkableItems() const
 	TArray<FSinkableItemEntry> Result;
 	Result.Reserve(CatalogList.Num());
 
-	const int64 SessionElapsed = ItemTracker.GetSessionCompletedSeconds();
-	const int64 SourceElapsed = SourceTracker.GetSessionCompletedSeconds();
-	const bool bIsAuthority = HasAuthority();
-
 	for (const FCatalogItemMeta& Meta : CatalogList)
 	{
 		FSinkableItemEntry Entry;
-		Entry.ItemClass = Meta.ItemClass;
-		Entry.DisplayName = Meta.DisplayName;
-		Entry.PointValue = Meta.PointValue;
-		Entry.SinkTrack = Meta.SinkTrack;
-
-		UClass* RawClass = Meta.ItemClass.Get();
-		if (bIsAuthority)
-		{
-			if (const SinkMonitorCore::FItemRateRingBuffer* Buffer = ItemTracker.Find(RawClass))
-			{
-				Entry.CurrentItemsPerMin = static_cast<float>(Buffer->GetItemsPerMinute1m(SessionElapsed));
-				Entry.ItemsPerMin5m = static_cast<float>(Buffer->GetItemsPerMinute5m(SessionElapsed));
-				Entry.ItemsPerMin10m = static_cast<float>(Buffer->GetItemsPerMinute10m(SessionElapsed));
-				Entry.SessionTotalSunk = Buffer->GetSessionTotal();
-				Entry.LifetimeTotalSunk = Buffer->GetLifetimeTotal();
-			}
-			Entry.bIsPinned = PinnedItems.Contains(Meta.ItemClass);
-			if (const TArray<uint64>* SinkIds = ActiveSinkIdsByItem.Find(RawClass))
-			{
-				int32 ActiveCount = 0;
-				for (uint64 SinkId : *SinkIds)
-				{
-					const SinkMonitorCore::FItemRateRingBuffer* SrcBuf = SourceTracker.Find(FSinkSourceKey{RawClass, SinkId});
-					if (SrcBuf && SrcBuf->GetItemsPerMinute10m(SourceElapsed) > 0.0)
-					{
-						++ActiveCount;
-					}
-				}
-				Entry.ActiveSinkCount = ActiveCount;
-			}
-		}
-		else if (const FSinkReplicatedItemStat* Stat = ClientStatsCache.Find(RawClass))
-		{
-			Entry.CurrentItemsPerMin = Stat->CurrentItemsPerMin;
-			Entry.ItemsPerMin5m = Stat->ItemsPerMin5m;
-			Entry.ItemsPerMin10m = Stat->ItemsPerMin10m;
-			Entry.SessionTotalSunk = Stat->SessionTotalSunk;
-			Entry.LifetimeTotalSunk = Stat->LifetimeTotalSunk;
-			Entry.ActiveSinkCount = Stat->ActiveSinkCount;
-			Entry.bIsPinned = Stat->bIsPinned;
-		}
-
-		const float PtsEach = static_cast<float>(Entry.PointValue);
-		Entry.CurrentPointsPerMin = Entry.CurrentItemsPerMin * PtsEach;
-		Entry.PointsPerMin5m = Entry.ItemsPerMin5m * PtsEach;
-		Entry.PointsPerMin10m = Entry.ItemsPerMin10m * PtsEach;
+		PopulateItemEntry(Meta.ItemClass.Get(), Meta, Entry);
 		Result.Add(MoveTemp(Entry));
 	}
 
@@ -719,59 +1017,7 @@ bool ASinkMonitorSubsystem::GetStatsForItem(
 		return false;
 	}
 
-	const FCatalogItemMeta& Meta = CatalogList[*IndexPtr];
-	OutEntry.ItemClass = Meta.ItemClass;
-	OutEntry.DisplayName = Meta.DisplayName;
-	OutEntry.PointValue = Meta.PointValue;
-	OutEntry.SinkTrack = Meta.SinkTrack;
-
-	if (HasAuthority())
-	{
-		const int64 SessionElapsed = ItemTracker.GetSessionCompletedSeconds();
-		if (const SinkMonitorCore::FItemRateRingBuffer* Buffer = ItemTracker.Find(RawClass))
-		{
-			OutEntry.CurrentItemsPerMin = static_cast<float>(Buffer->GetItemsPerMinute1m(SessionElapsed));
-			OutEntry.ItemsPerMin5m = static_cast<float>(Buffer->GetItemsPerMinute5m(SessionElapsed));
-			OutEntry.ItemsPerMin10m = static_cast<float>(Buffer->GetItemsPerMinute10m(SessionElapsed));
-			OutEntry.SessionTotalSunk = Buffer->GetSessionTotal();
-			OutEntry.LifetimeTotalSunk = Buffer->GetLifetimeTotal();
-		}
-		else
-		{
-			OutEntry.CurrentItemsPerMin = 0.0f;
-			OutEntry.ItemsPerMin5m = 0.0f;
-			OutEntry.ItemsPerMin10m = 0.0f;
-			OutEntry.SessionTotalSunk = 0;
-			OutEntry.LifetimeTotalSunk = 0;
-		}
-		OutEntry.bIsPinned = PinnedItems.Contains(ItemClass);
-		OutEntry.ActiveSinkCount = GetActiveSinksForItem(ItemClass).Num();
-	}
-	else if (const FSinkReplicatedItemStat* Stat = ClientStatsCache.Find(RawClass))
-	{
-		OutEntry.CurrentItemsPerMin = Stat->CurrentItemsPerMin;
-		OutEntry.ItemsPerMin5m = Stat->ItemsPerMin5m;
-		OutEntry.ItemsPerMin10m = Stat->ItemsPerMin10m;
-		OutEntry.SessionTotalSunk = Stat->SessionTotalSunk;
-		OutEntry.LifetimeTotalSunk = Stat->LifetimeTotalSunk;
-		OutEntry.ActiveSinkCount = Stat->ActiveSinkCount;
-		OutEntry.bIsPinned = Stat->bIsPinned;
-	}
-	else
-	{
-		OutEntry.CurrentItemsPerMin = 0.0f;
-		OutEntry.ItemsPerMin5m = 0.0f;
-		OutEntry.ItemsPerMin10m = 0.0f;
-		OutEntry.SessionTotalSunk = 0;
-		OutEntry.LifetimeTotalSunk = 0;
-		OutEntry.ActiveSinkCount = 0;
-		OutEntry.bIsPinned = false;
-	}
-
-	const float PtsEach = static_cast<float>(OutEntry.PointValue);
-	OutEntry.CurrentPointsPerMin = OutEntry.CurrentItemsPerMin * PtsEach;
-	OutEntry.PointsPerMin5m = OutEntry.ItemsPerMin5m * PtsEach;
-	OutEntry.PointsPerMin10m = OutEntry.ItemsPerMin10m * PtsEach;
+	PopulateItemEntry(RawClass, CatalogList[*IndexPtr], OutEntry);
 	return true;
 }
 
@@ -822,6 +1068,7 @@ TArray<FSinkActiveSourceInfo> ASinkMonitorSubsystem::GetActiveSinksForItem(
 		Info.ItemsPerMin = static_cast<float>(Buffer->GetItemsPerMinute1m(SourceElapsed));
 		Info.ItemsPerMin5m = static_cast<float>(Buffer->GetItemsPerMinute5m(SourceElapsed));
 		Info.ItemsPerMin10m = static_cast<float>(Rate10m);
+		Info.MaxSinkItemsPerMin = SinkMaxRateByUniqueId.FindRef(SinkId);
 		Info.SecondsSinceLastSunk = Meta ? static_cast<float>(FMath::Max(0.0, NowWorldTime - Meta->LastSunkWorldTime)) : 0.0f;
 		Results.Add(Info);
 	}
@@ -1007,6 +1254,7 @@ void ASinkMonitorSubsystem::ResetSessionStatsAuthoritative()
 
 	ItemTracker.ResetSession();
 	SourceTracker.ResetSession();
+	DepotTracker.ResetSession();
 	ActiveSinkIdsByItem.Reset();
 	SourceMetaMap.Reset();
 	bReplicationDirty = true;

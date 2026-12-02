@@ -1,4 +1,4 @@
-# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.4`)
+# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.5`)
 
 Use the fields below when creating or updating the mod listing on **https://ficsit.app/**.
 
@@ -59,18 +59,24 @@ Use the fields below when creating or updating the mod listing on **https://fics
 
 ---
 
-## 3. Version Release Upload (`v0.1.4`)
+## 3. Version Release Upload (`v0.1.5`)
 
-- **Upload File:** [`dist/SinkMonitor.zip`](file:///mnt/Workspace/Antigravity/SatisfactorySinkMonitor/dist/SinkMonitor.zip) (`41 MB`)
-- **Archive SHA-256:** `878d3f6dc2fabda74967af5fcb067f5238e5c99e77fb70038ab2cc9731b7e0d0`
+- **Upload File:** [`dist/SinkMonitor.zip`](file:///mnt/Workspace/Antigravity/SatisfactorySinkMonitor/dist/SinkMonitor.zip) (`41.65 MiB`)
+- **Archive SHA-256:** `3b2cf50940af522eaa89e2a1a56ffb85484bdb28d54292413e50831ec5966b08`
 - **Targets Included:** `Windows` (Steam & EGS), `WindowsServer`, `LinuxServer`
-- **Version:** `0.1.4`
+- **Version:** `0.1.5`
 - **SML Dependency:** `^3.12.1` (`GameVersion >=520140`)
 - **Stability:** `Release`
 
 ### Release Notes / Changelog (Copy-Paste Markdown)
 
 ```markdown
+### v0.1.5 — Dimensional Depot Upload Rates & Active vs. Max Sink Capacity
+
+- Added a **`DEPOT`** upload rate column (`1m` / `5m` / `10m` rolling average, synced to factory simulation time) plus a **`Depot Rate`** sort mode, `FULL` status when at stack capacity, and a **Depot Upload & Storage** breakdown (stored/limit + uploader count and max speed) in the detail inspector.
+- Kept the item list focused on sinkable items only, dynamically adding non-sinkable items (tagged **`DEPOT`**) only while they are actively uploading to the Dimensional Depot.
+- Upgraded the sink rate column to **`SINK / MAX`** showing active sinking vs. connected conveyor belt/lift intake capacity (amber when below max capacity, mint green when saturated), along with per-sink utilization percentages in the detail inspector.
+
 ### v0.1.4 — Factory Clock Sync & Clean Belt Rate Display
 
 - Synced sink telemetry directly to Satisfactory's factory simulation clock (`IFGFactoryTickHandlerInterface::PostFactoryTick`) so 5-minute autosave pauses and frame hitches no longer skew rolling averages.
