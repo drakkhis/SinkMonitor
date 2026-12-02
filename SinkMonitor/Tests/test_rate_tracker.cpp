@@ -9,53 +9,159 @@
 
 namespace
 {
-void TestSingleBucketAndExactExpiry()
+bool NearlyEqual(double A, double B, double Tol = 1e-6)
+{
+	return std::abs(A - B) <= Tol;
+}
+
+void TestCompletedBucketZeroSawtooth()
+{
+	SinkMonitorCore::FItemRateRingBuffer Buffer;
+
+	// Before the first completed second, completed rates remain 0 (no premature spike).
+	Buffer.RecordSunk(6);
+	Buffer.Tick(0.5);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 0.0));
+	assert(Buffer.HasRecentActivity());
+
+	// Complete second 1 with 13 items total -> steady 780/min across all windows.
+	Buffer.RecordSunk(7);
+	Buffer.Tick(0.5);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 780.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 780.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 780.0));
+
+	// Feed 13 items/sec across 700s, checking mid-second AND after rollover.
+	for (int32_t Sec = 1; Sec < 700; ++Sec)
+	{
+		Buffer.RecordSunk(6);
+		Buffer.Tick(0.5);
+		assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 780.0));
+		assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 780.0));
+		assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 780.0));
+
+		Buffer.RecordSunk(7);
+		Buffer.Tick(0.5);
+		assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 780.0));
+		assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 780.0));
+		assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 780.0));
+	}
+
+	assert(Buffer.GetSessionTotal() == 700 * 13);
+	assert(Buffer.GetLifetimeTotal() == 700 * 13);
+	std::cout << "PASS: TestCompletedBucketZeroSawtooth\n";
+}
+
+void TestSingleBurstExpiryAcrossWindows()
 {
 	SinkMonitorCore::FItemRateRingBuffer Buffer;
 	Buffer.RecordSunk(15);
 
-	assert(Buffer.GetItemsPerMinute() == 15.0);
+	// In-progress second: cumulative totals updated, completed window still 0.
+	assert(Buffer.GetItemsPerMinute1m() == 0.0);
+	assert(Buffer.GetItemsPerMinute5m() == 0.0);
+	assert(Buffer.GetItemsPerMinute10m() == 0.0);
 	assert(Buffer.GetSessionTotal() == 15);
 	assert(Buffer.GetLifetimeTotal() == 15);
 
-	// Advance 59 whole seconds: bucket 0 must still be inside the 60-second window.
-	for (int32_t Sec = 0; Sec < 59; ++Sec)
-	{
-		Buffer.Tick(1.0);
-	}
-	assert(Buffer.GetItemsPerMinute() == 15.0);
-	assert(Buffer.GetSessionTotal() == 15);
-	assert(Buffer.GetLifetimeTotal() == 15);
-
-	// On the 60th second, bucket 0 wraps and expires cleanly with zero drift.
+	// Commit second 1: normalized by 1 completed second -> 15 * 60 / 1 = 900.0/min.
 	Buffer.Tick(1.0);
-	assert(Buffer.GetItemsPerMinute() == 0.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 900.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 900.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 900.0));
+
+	// Advance to t=60s: still in 1m, 5m, 10m windows -> 15 * 60 / 60 = 15.0/min.
+	Buffer.Tick(59.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 15.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 15.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 15.0));
+
+	// At t=61s: 1m expires, 5m & 10m stay active (15 * 60 / 61).
+	Buffer.Tick(1.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), (15.0 * 60.0) / 61.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), (15.0 * 60.0) / 61.0));
+
+	// At t=300s: 5m & 10m = 15 * 60 / 300 = 3.0/min.
+	Buffer.Tick(239.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 3.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 3.0));
+
+	// At t=301s: 5m expires, 10m stays active (15 * 60 / 301).
+	Buffer.Tick(1.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), (15.0 * 60.0) / 301.0));
+
+	// At t=600s: 10m = 15 * 60 / 600 = 1.5/min.
+	Buffer.Tick(299.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 1.5));
+
+	// At t=601s: 10m expires cleanly with zero drift, totals preserved.
+	Buffer.Tick(1.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 0.0));
+	assert(!Buffer.HasRecentActivity());
 	assert(Buffer.GetSessionTotal() == 15);
 	assert(Buffer.GetLifetimeTotal() == 15);
-	std::cout << "PASS: TestSingleBucketAndExactExpiry\n";
+	std::cout << "PASS: TestSingleBurstExpiryAcrossWindows\n";
 }
 
-void TestSteadyStateThroughput()
+void TestBurstyTrainDeliveryAveraging()
 {
 	SinkMonitorCore::FItemRateRingBuffer Buffer;
-	// Feed 2 items every 1 second for 180 seconds -> steady 120 items/min.
-	for (int32_t Sec = 0; Sec < 180; ++Sec)
+
+	// Train unloads 300 items every 180s (true long-run rate = 100 items/min).
+	for (int32_t Sec = 0; Sec <= 720; ++Sec)
 	{
-		Buffer.RecordSunk(2);
-		if (Sec == 59)
+		if (Sec % 180 == 0 && Sec < 720)
 		{
-			assert(Buffer.GetItemsPerMinute() == 120.0);
+			Buffer.RecordSunk(300);
 		}
-		Buffer.Tick(1.0);
-		if (Sec >= 59)
+		if (Sec < 720)
 		{
-			// 59 remaining active buckets of 2 items + newly entered cleared bucket = 118 until next RecordSunk.
-			assert(Buffer.GetItemsPerMinute() == 118.0);
+			Buffer.Tick(1.0);
+		}
+
+		if (Sec == 119)
+		{
+			// CompletedSeconds = 120: 1m is dead (0), while 5m & 10m capture the delivery.
+			assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 150.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 150.0));
+		}
+		else if (Sec == 359)
+		{
+			// CompletedSeconds = 360: 2 trains in 6 min -> 10m warmup gives exact 100.0/min.
+			assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 100.0));
+		}
+		else if (Sec == 479)
+		{
+			// CompletedSeconds = 480: [180..479] holds 180s and 360s trains -> 600 / 5min = 120.0/min.
+			assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 120.0));
+		}
+		else if (Sec == 539)
+		{
+			// CompletedSeconds = 540: 3 trains in 9 min -> 10m warmup gives exact 100.0/min; [240..539] holds 360s train -> 60.0/min.
+			assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 60.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 100.0));
+		}
+		else if (Sec == 719)
+		{
+			// CompletedSeconds = 720: 1m is 0, while 5m=60 and 10m=90 remain smooth & nonzero.
+			assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 60.0));
+			assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 90.0));
 		}
 	}
-	assert(Buffer.GetSessionTotal() == 360);
-	assert(Buffer.GetLifetimeTotal() == 360);
-	std::cout << "PASS: TestSteadyStateThroughput\n";
+
+	assert(Buffer.GetSessionTotal() == 1200);
+	std::cout << "PASS: TestBurstyTrainDeliveryAveraging\n";
 }
 
 void TestLargeHitchAndFractionalTick()
@@ -64,16 +170,29 @@ void TestLargeHitchAndFractionalTick()
 	Buffer.SetLifetimeTotal(1000);
 	Buffer.RecordSunk(10);
 
-	// Fractional ticks: 4 * 0.25s = 1 full second advance.
-	for (int i = 0; i < 4; ++i)
+	// First 3 * 0.25s = 0.75s -> completed buckets still unadvanced.
+	for (int i = 0; i < 3; ++i)
 	{
 		Buffer.Tick(0.25);
+		assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
 	}
-	assert(Buffer.GetItemsPerMinute() == 10.0);
 
-	// Large pause >= 60s clears rolling window while keeping SessionTotal & LifetimeTotal intact.
-	Buffer.Tick(125.5);
-	assert(Buffer.GetItemsPerMinute() == 0.0);
+	// 4th quarter-second completes second 1 -> 10 * 60 / 1 = 600/min.
+	Buffer.Tick(0.25);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 600.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 600.0));
+
+	// Advance 599s (total 600 completed seconds): 10m still retains the initial 10 items.
+	Buffer.Tick(599.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 1.0));
+
+	// Advance past 600s window with fractional remainder.
+	Buffer.Tick(601.5);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute5m(), 0.0));
+	assert(NearlyEqual(Buffer.GetItemsPerMinute10m(), 0.0));
 	assert(Buffer.GetSessionTotal() == 10);
 	assert(Buffer.GetLifetimeTotal() == 1010);
 	assert(std::abs(Buffer.AccumulatedSeconds - 0.5) < 1e-9);
@@ -93,52 +212,66 @@ void TestInvalidInputsIgnored()
 	Buffer.Tick(std::numeric_limits<double>::infinity());
 	Buffer.Tick(std::numeric_limits<double>::quiet_NaN());
 
-	assert(Buffer.GetItemsPerMinute() == 5.0);
+	Buffer.Tick(1.0);
+	assert(NearlyEqual(Buffer.GetItemsPerMinute1m(), 300.0));
 	assert(Buffer.GetSessionTotal() == 5);
 	assert(Buffer.GetLifetimeTotal() == 5);
 	std::cout << "PASS: TestInvalidInputsIgnored\n";
 }
 
-void TestMultiKeyTrackerAndSessionReset()
+void TestMultiKeyTrackerLockstepAndReset()
 {
 	SinkMonitorCore::TSinkRateTracker<std::string> Tracker;
-	Tracker.RecordSunk("Desc_IronPlate_C", 4);
-	Tracker.RecordSunk("Desc_Screw_C", 12);
+	Tracker.RecordSunk("Desc_IronPlate_C", 60);
+	Tracker.RecordSunk("Desc_Screw_C", 120);
 	Tracker.RecordSunk("Desc_Ignored_C", 0);
-
 	assert(Tracker.Find("Desc_Ignored_C") == nullptr);
+
+	// Advance 600s in 1-second steps so session clock reaches 600s.
+	for (int32_t Sec = 0; Sec < 600; ++Sec)
+	{
+		const int32_t Adv = Tracker.Tick(1.0);
+		assert(Adv == 1);
+	}
+	assert(Tracker.GetSessionCompletedSeconds() == 600);
+	assert(NearlyEqual(Tracker.GetItemsPerMinute("Desc_IronPlate_C", SinkMonitorCore::kLongWindowSeconds), 6.0));
+	assert(NearlyEqual(Tracker.GetItemsPerMinute("Desc_Screw_C", SinkMonitorCore::kLongWindowSeconds), 12.0));
+	assert(Tracker.GetActiveKeys(SinkMonitorCore::kShortWindowSeconds).empty());
+	assert(Tracker.GetActiveKeys(SinkMonitorCore::kLongWindowSeconds).size() == 2);
+
+	// A late-arriving single stray item at t=600s uses shared session clock (601s), NOT a false 60/min spike.
+	Tracker.RecordSunk("Desc_LateItem_C", 1);
+	Tracker.Tick(1.0);
+	assert(Tracker.GetSessionCompletedSeconds() == 601);
+	assert(NearlyEqual(Tracker.GetItemsPerMinute("Desc_LateItem_C", SinkMonitorCore::kShortWindowSeconds), 1.0));
+	assert(NearlyEqual(Tracker.GetItemsPerMinute("Desc_LateItem_C", SinkMonitorCore::kMediumWindowSeconds), 0.2));
+	assert(NearlyEqual(Tracker.GetItemsPerMinute("Desc_LateItem_C", SinkMonitorCore::kLongWindowSeconds), 0.1));
+
+	// ResetSession clears elapsed clock, rolling rates, and session totals while preserving LifetimeTotal.
 	const auto* Iron = Tracker.Find("Desc_IronPlate_C");
-	const auto* Screw = Tracker.Find("Desc_Screw_C");
-	assert(Iron != nullptr && Iron->GetItemsPerMinute() == 4.0);
-	assert(Screw != nullptr && Screw->GetItemsPerMinute() == 12.0);
-
-	const std::vector<std::string> ActiveBefore = Tracker.GetActiveKeys();
-	assert(ActiveBefore.size() == 2);
-
-	Tracker.Tick(60.0);
-	assert(Tracker.GetActiveKeys().empty());
-	assert(Iron->GetSessionTotal() == 4);
-	assert(Screw->GetSessionTotal() == 12);
-
+	const auto* Late = Tracker.Find("Desc_LateItem_C");
+	assert(Iron != nullptr && Late != nullptr);
 	Tracker.ResetSession();
-	assert(Iron->GetSessionTotal() == 0);
-	assert(Iron->GetLifetimeTotal() == 4);
-	assert(Screw->GetSessionTotal() == 0);
-	assert(Screw->GetLifetimeTotal() == 12);
+	assert(Tracker.GetSessionCompletedSeconds() == 0);
+	assert(Tracker.GetActiveKeys(SinkMonitorCore::kLongWindowSeconds).empty());
+	assert(Iron->GetSessionTotal() == 0 && Iron->GetLifetimeTotal() == 60);
+	assert(Late->GetSessionTotal() == 0 && Late->GetLifetimeTotal() == 1);
 
 	Tracker.Clear();
 	assert(Tracker.Find("Desc_IronPlate_C") == nullptr);
-	std::cout << "PASS: TestMultiKeyTrackerAndSessionReset\n";
+	assert(Tracker.GetSessionCompletedSeconds() == 0);
+	std::cout << "PASS: TestMultiKeyTrackerLockstepAndReset\n";
 }
 } // namespace
 
 int main()
 {
-	TestSingleBucketAndExactExpiry();
-	TestSteadyStateThroughput();
+	TestCompletedBucketZeroSawtooth();
+	TestSingleBurstExpiryAcrossWindows();
+	TestBurstyTrainDeliveryAveraging();
 	TestLargeHitchAndFractionalTick();
 	TestInvalidInputsIgnored();
-	TestMultiKeyTrackerAndSessionReset();
+	TestMultiKeyTrackerLockstepAndReset();
 	std::cout << "ALL TESTS PASSED\n";
 	return 0;
 }

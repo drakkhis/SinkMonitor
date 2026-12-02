@@ -58,6 +58,7 @@ private:
 	FReply HandleClearSearchClicked();
 	FReply HandleSetTrackFilter(ESinkMonitorTrackFilter NewFilter);
 	FReply HandleSetSortMode(ESinkMonitorSortMode NewMode);
+	FReply HandleSetAvgWindow(ESinkMonitorAvgWindow NewWindow);
 	FReply HandleRowClicked(TSubclassOf<UFGItemDescriptor> ClickedItemClass);
 	FReply HandlePinSelectedClicked();
 	FReply HandleResetSessionClicked();
@@ -85,6 +86,9 @@ private:
 	TSharedPtr<STextBlock> TrackBtnTexts[3];
 	TSharedPtr<SBorder> SortBtnBorders[5];
 	TSharedPtr<STextBlock> SortBtnTexts[5];
+	TSharedPtr<SBorder> AvgWindowBtnBorders[3];
+	TSharedPtr<STextBlock> AvgWindowBtnTexts[3];
+	TSharedPtr<STextBlock> RateColumnHeaderText;
 
 	TSharedPtr<SImage> DetailIconImage;
 	TSharedPtr<FSlateBrush> DetailIconBrush;
@@ -95,7 +99,9 @@ private:
 	TSharedPtr<STextBlock> PinButtonText;
 
 	TSharedPtr<STextBlock> DetailPointValueText;
+	TSharedPtr<STextBlock> DetailRateLabelText;
 	TSharedPtr<STextBlock> DetailRatePerMinText;
+	TSharedPtr<STextBlock> DetailPointsLabelText;
 	TSharedPtr<STextBlock> DetailPointsPerMinText;
 	TSharedPtr<STextBlock> DetailSessionTotalText;
 	TSharedPtr<STextBlock> DetailLifetimeTotalText;
@@ -106,6 +112,7 @@ private:
 	bool bShowActiveOnly = false;
 	ESinkMonitorTrackFilter TrackFilter = ESinkMonitorTrackFilter::All;
 	ESinkMonitorSortMode SortMode = ESinkMonitorSortMode::RateDesc;
+	ESinkMonitorAvgWindow AvgWindow = ESinkMonitorAvgWindow::FiveMinutes;
 #endif // !UE_SERVER
 
 	UFUNCTION()

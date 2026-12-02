@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
 	"Version": 0,
-	"VersionName": "0.1.2",
-	"SemVersion": "0.1.2",
+	"VersionName": "0.1.3",
+	"SemVersion": "0.1.3",
 	"GameVersion": ">=520140",
 	"FriendlyName": "AWESOME Sink Monitor",
 	"Description": "Adds an interactive AWESOME Sink Monitor Terminal that tracks real-time items/min, points/min, and totals for every sinkable vanilla and modded item.",

@@ -47,6 +47,46 @@ const FLinearColor ActiveBtnColor(0.88f, 0.46f, 0.10f, 0.96f);
 const FLinearColor DangerBtnColor(0.32f, 0.10f, 0.10f, 0.95f);
 const FLinearColor DividerColor(0.16f, 0.21f, 0.28f, 1.0f);
 
+ESinkMonitorAvgWindow GLastSelectedAvgWindow = ESinkMonitorAvgWindow::FiveMinutes;
+
+int32 GetWindowSeconds(ESinkMonitorAvgWindow Window)
+{
+	switch (Window)
+	{
+	case ESinkMonitorAvgWindow::FiveMinutes:
+		return 300;
+	case ESinkMonitorAvgWindow::TenMinutes:
+		return 600;
+	case ESinkMonitorAvgWindow::OneMinute:
+	default:
+		return 60;
+	}
+}
+
+const TCHAR* GetWindowShortLabel(ESinkMonitorAvgWindow Window)
+{
+	switch (Window)
+	{
+	case ESinkMonitorAvgWindow::FiveMinutes:
+		return TEXT("5m");
+	case ESinkMonitorAvgWindow::TenMinutes:
+		return TEXT("10m");
+	case ESinkMonitorAvgWindow::OneMinute:
+	default:
+		return TEXT("1m");
+	}
+}
+
+FString FormatElapsedCompact(int32 Seconds)
+{
+	const int32 Clamped = FMath::Max(0, Seconds);
+	if (Clamped < 60)
+	{
+		return FString::Printf(TEXT("%ds"), Clamped);
+	}
+	return FString::Printf(TEXT("%dm %02ds"), Clamped / 60, Clamped % 60);
+}
+
 FLinearColor MakeTintBg(const FLinearColor& Accent, float Factor = 0.24f)
 {
 	return FLinearColor(Accent.R * Factor, Accent.G * Factor, Accent.B * Factor, 0.95f);
@@ -304,12 +344,15 @@ void USinkMonitorInteractWidget::ReleaseSlateResources(bool bReleaseChildren)
 	{
 		TrackBtnBorders[i].Reset();
 		TrackBtnTexts[i].Reset();
+		AvgWindowBtnBorders[i].Reset();
+		AvgWindowBtnTexts[i].Reset();
 	}
 	for (int32 i = 0; i < 5; ++i)
 	{
 		SortBtnBorders[i].Reset();
 		SortBtnTexts[i].Reset();
 	}
+	RateColumnHeaderText.Reset();
 
 	DetailIconImage.Reset();
 	DetailIconBrush.Reset();
@@ -319,7 +362,9 @@ void USinkMonitorInteractWidget::ReleaseSlateResources(bool bReleaseChildren)
 	PinButtonBorder.Reset();
 	PinButtonText.Reset();
 	DetailPointValueText.Reset();
+	DetailRateLabelText.Reset();
 	DetailRatePerMinText.Reset();
+	DetailPointsLabelText.Reset();
 	DetailPointsPerMinText.Reset();
 	DetailSessionTotalText.Reset();
 	DetailLifetimeTotalText.Reset();
@@ -374,9 +419,14 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 			];
 	};
 
-	auto MakeDetailMetricRow = [&](const FText& Label, TSharedPtr<STextBlock>& OutValueText, const FLinearColor& ValueColor) -> TSharedRef<SWidget>
+	auto MakeDetailMetricRow = [&](
+		const FText& Label,
+		TSharedPtr<STextBlock>& OutValueText,
+		const FLinearColor& ValueColor,
+		TSharedPtr<STextBlock>* OutLabelText = nullptr) -> TSharedRef<SWidget>
 	{
-		return SNew(SBorder)
+		TSharedPtr<STextBlock> LocalLabel;
+		TSharedRef<SWidget> RowWidget = SNew(SBorder)
 			.BorderImage(Brushes->RowBrush.Get())
 			.BorderBackgroundColor(RowBgEvenColor)
 			.Padding(FMargin(12.0f, 8.0f))
@@ -386,7 +436,7 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 				.FillWidth(1.0f)
 				.VAlign(VAlign_Center)
 				[
-					SNew(STextBlock)
+					SAssignNew(LocalLabel, STextBlock)
 					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
 					.ColorAndOpacity(MutedTextColor)
 					.Text(Label)
@@ -401,6 +451,11 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 					.Text(FText::FromString(TEXT("0")))
 				]
 			];
+		if (OutLabelText)
+		{
+			*OutLabelText = LocalLabel;
+		}
+		return RowWidget;
 	};
 
 	auto MakeCouponTrackCard = [&](
@@ -778,7 +833,7 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 								SNew(STextBlock)
 								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
 								.ColorAndOpacity(MutedTextColor)
-								.Text(NSLOCTEXT("SinkMonitor", "SortByLabel", "SORT BY (PINNED FIRST):"))
+								.Text(NSLOCTEXT("SinkMonitor", "SortByLabel", "SORT BY:"))
 							]
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
@@ -822,13 +877,53 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 							]
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
-							.Padding(FMargin(0.0f, 0.0f, 12.0f, 0.0f))
+							.Padding(FMargin(0.0f, 0.0f, 16.0f, 0.0f))
 							[
 								MakeToolbarButton(
 									NSLOCTEXT("SinkMonitor", "SortTotal", "Lifetime Total"),
 									SortBtnBorders[4],
 									SortBtnTexts[4],
 									FOnClicked::CreateUObject(this, &USinkMonitorInteractWidget::HandleSetSortMode, ESinkMonitorSortMode::TotalSunkDesc))
+							]
+							+ SHorizontalBox::Slot()
+							.AutoWidth()
+							.VAlign(VAlign_Center)
+							.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+							[
+								SNew(STextBlock)
+								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+								.ColorAndOpacity(MutedTextColor)
+								.Text(NSLOCTEXT("SinkMonitor", "AvgWindowLabel", "AVG:"))
+							]
+							+ SHorizontalBox::Slot()
+							.AutoWidth()
+							.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
+							[
+								MakeToolbarButton(
+									NSLOCTEXT("SinkMonitor", "AvgWindow1m", "1m"),
+									AvgWindowBtnBorders[0],
+									AvgWindowBtnTexts[0],
+									FOnClicked::CreateUObject(this, &USinkMonitorInteractWidget::HandleSetAvgWindow, ESinkMonitorAvgWindow::OneMinute))
+							]
+							+ SHorizontalBox::Slot()
+							.AutoWidth()
+							.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
+							[
+								MakeToolbarButton(
+									NSLOCTEXT("SinkMonitor", "AvgWindow5m", "5m"),
+									AvgWindowBtnBorders[1],
+									AvgWindowBtnTexts[1],
+									FOnClicked::CreateUObject(this, &USinkMonitorInteractWidget::HandleSetAvgWindow, ESinkMonitorAvgWindow::FiveMinutes))
+							]
+							+ SHorizontalBox::Slot()
+							.AutoWidth()
+							.Padding(FMargin(0.0f, 0.0f, 12.0f, 0.0f))
+							[
+								MakeToolbarButton(
+									NSLOCTEXT("SinkMonitor", "AvgWindow10m", "10m"),
+									AvgWindowBtnBorders[2],
+									AvgWindowBtnTexts[2],
+									FOnClicked::CreateUObject(this, &USinkMonitorInteractWidget::HandleSetAvgWindow, ESinkMonitorAvgWindow::TenMinutes))
 							]
 							+ SHorizontalBox::Slot()
 							.FillWidth(1.0f)
@@ -892,13 +987,13 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 									.Padding(FMargin(8.0f, 0.0f))
 									[
 										SNew(SBox)
-										.WidthOverride(100.0f)
+										.WidthOverride(112.0f)
 										.HAlign(HAlign_Right)
 										[
-											SNew(STextBlock)
+											SAssignNew(RateColumnHeaderText, STextBlock)
 											.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
 											.ColorAndOpacity(MutedTextColor)
-											.Text(NSLOCTEXT("SinkMonitor", "ColRate", "ITEMS / MIN"))
+											.Text(NSLOCTEXT("SinkMonitor", "ColRate", "ITEMS / MIN (5m)"))
 										]
 									]
 									+ SHorizontalBox::Slot()
@@ -1014,13 +1109,21 @@ TSharedRef<SWidget> USinkMonitorInteractWidget::RebuildWidget()
 								.AutoHeight()
 								.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
 								[
-									MakeDetailMetricRow(NSLOCTEXT("SinkMonitor", "MetricRateMin", "Live Sinking Rate"), DetailRatePerMinText, ActiveMintColor)
+									MakeDetailMetricRow(
+										NSLOCTEXT("SinkMonitor", "MetricRateMin", "Sinking Rate (5m avg)"),
+										DetailRatePerMinText,
+										ActiveMintColor,
+										&DetailRateLabelText)
 								]
 								+ SVerticalBox::Slot()
 								.AutoHeight()
 								.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
 								[
-									MakeDetailMetricRow(NSLOCTEXT("SinkMonitor", "MetricPtsMin", "Live Points Contributed"), DetailPointsPerMinText, FicsitOrangeColor)
+									MakeDetailMetricRow(
+										NSLOCTEXT("SinkMonitor", "MetricPtsMin", "Points Contributed (5m avg)"),
+										DetailPointsPerMinText,
+										FicsitOrangeColor,
+										&DetailPointsLabelText)
 								]
 								+ SVerticalBox::Slot()
 								.AutoHeight()
@@ -1081,6 +1184,7 @@ void USinkMonitorInteractWidget::NativeConstruct()
 		Sub->RequestStatsSync();
 	}
 
+	AvgWindow = GLastSelectedAvgWindow;
 	UpdateFilterAndSortVisuals();
 	RefreshData();
 
@@ -1090,7 +1194,7 @@ void USinkMonitorInteractWidget::NativeConstruct()
 			RefreshTimerHandle,
 			this,
 			&USinkMonitorInteractWidget::RefreshData,
-			0.5f,
+			1.0f,
 			true);
 	}
 #endif
@@ -1184,6 +1288,15 @@ FReply USinkMonitorInteractWidget::HandleSetSortMode(ESinkMonitorSortMode NewMod
 	return FReply::Handled();
 }
 
+FReply USinkMonitorInteractWidget::HandleSetAvgWindow(ESinkMonitorAvgWindow NewWindow)
+{
+	AvgWindow = NewWindow;
+	GLastSelectedAvgWindow = NewWindow;
+	UpdateFilterAndSortVisuals();
+	RefreshData();
+	return FReply::Handled();
+}
+
 FReply USinkMonitorInteractWidget::HandleRowClicked(TSubclassOf<UFGItemDescriptor> ClickedItemClass)
 {
 	SelectedItemClass = ClickedItemClass;
@@ -1238,6 +1351,34 @@ void USinkMonitorInteractWidget::UpdateFilterAndSortVisuals()
 			SortBtnBorders[i]->SetBorderBackgroundColor(bActive ? ActiveBtnColor : InactiveBtnColor);
 		}
 	}
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const bool bActive = static_cast<int32>(AvgWindow) == i;
+		if (AvgWindowBtnBorders[i].IsValid())
+		{
+			AvgWindowBtnBorders[i]->SetBorderBackgroundColor(bActive ? ActiveBtnColor : InactiveBtnColor);
+		}
+	}
+
+	const TCHAR* WindowLabel = GetWindowShortLabel(AvgWindow);
+	if (RateColumnHeaderText.IsValid())
+	{
+		RateColumnHeaderText->SetText(FText::FromString(FString::Printf(
+			TEXT("ITEMS / MIN (%s)"),
+			WindowLabel)));
+	}
+	if (DetailRateLabelText.IsValid())
+	{
+		DetailRateLabelText->SetText(FText::FromString(FString::Printf(
+			TEXT("Sinking Rate (%s avg)"),
+			WindowLabel)));
+	}
+	if (DetailPointsLabelText.IsValid())
+	{
+		DetailPointsLabelText->SetText(FText::FromString(FString::Printf(
+			TEXT("Points Contributed (%s avg)"),
+			WindowLabel)));
+	}
 }
 
 void USinkMonitorInteractWidget::RefreshData()
@@ -1253,21 +1394,22 @@ void USinkMonitorInteractWidget::RefreshData()
 	float TotalPtsPerMin = 0.0f;
 	int32 ActiveItemCount = 0;
 	int32 TotalActiveSinks = 0;
-	Sub->GetGlobalSummary(TotalPtsPerMin, ActiveItemCount, TotalActiveSinks);
+	Sub->GetGlobalSummaryForWindow(AvgWindow, TotalPtsPerMin, ActiveItemCount, TotalActiveSinks);
 
 	float StandardPtsPerMin = 0.0f;
 	float DnaPtsPerMin = 0.0f;
 	for (const FSinkableItemEntry& Entry : AllItems)
 	{
-		if (Entry.CurrentItemsPerMin > 0.0f)
+		if (Entry.GetItemsPerMin(AvgWindow) > 0.0f)
 		{
+			const float ItemPts = Entry.GetPointsPerMin(AvgWindow);
 			if (Entry.SinkTrack == EResourceSinkTrack::RST_Exploration)
 			{
-				DnaPtsPerMin += Entry.CurrentPointsPerMin;
+				DnaPtsPerMin += ItemPts;
 			}
 			else
 			{
-				StandardPtsPerMin += Entry.CurrentPointsPerMin;
+				StandardPtsPerMin += ItemPts;
 			}
 		}
 	}
@@ -1309,7 +1451,7 @@ void USinkMonitorInteractWidget::RefreshData()
 	Filtered.Reserve(AllItems.Num());
 	for (const FSinkableItemEntry& Entry : AllItems)
 	{
-		if (bShowActiveOnly && Entry.CurrentItemsPerMin <= 0.0f)
+		if (bShowActiveOnly && Entry.GetItemsPerMin(AvgWindow) <= 0.0f)
 		{
 			continue;
 		}
@@ -1338,17 +1480,25 @@ void USinkMonitorInteractWidget::RefreshData()
 		switch (SortMode)
 		{
 		case ESinkMonitorSortMode::RateDesc:
-			if (!FMath::IsNearlyEqual(A.CurrentItemsPerMin, B.CurrentItemsPerMin))
+		{
+			const float RateA = A.GetItemsPerMin(AvgWindow);
+			const float RateB = B.GetItemsPerMin(AvgWindow);
+			if (!FMath::IsNearlyEqual(RateA, RateB, 0.05f))
 			{
-				return A.CurrentItemsPerMin > B.CurrentItemsPerMin;
+				return RateA > RateB;
 			}
 			break;
+		}
 		case ESinkMonitorSortMode::PointsPerMinDesc:
-			if (!FMath::IsNearlyEqual(A.CurrentPointsPerMin, B.CurrentPointsPerMin))
+		{
+			const float PtsA = A.GetPointsPerMin(AvgWindow);
+			const float PtsB = B.GetPointsPerMin(AvgWindow);
+			if (!FMath::IsNearlyEqual(PtsA, PtsB, 0.5f))
 			{
-				return A.CurrentPointsPerMin > B.CurrentPointsPerMin;
+				return PtsA > PtsB;
 			}
 			break;
+		}
 		case ESinkMonitorSortMode::PointValueDesc:
 			if (A.PointValue != B.PointValue)
 			{
@@ -1370,10 +1520,27 @@ void USinkMonitorInteractWidget::RefreshData()
 
 	if (ItemCountStatusText.IsValid())
 	{
-		ItemCountStatusText->SetText(FText::FromString(FString::Printf(
-			TEXT("Showing %d / %d sinkable items"),
-			Filtered.Num(),
-			AllItems.Num())));
+		const int32 ElapsedSec = Sub->GetSessionElapsedSeconds();
+		const int32 TargetSec = GetWindowSeconds(AvgWindow);
+		const TCHAR* WindowLabel = GetWindowShortLabel(AvgWindow);
+		if (ElapsedSec < TargetSec)
+		{
+			ItemCountStatusText->SetText(FText::FromString(FString::Printf(
+				TEXT("%s avg (%s/%s)  •  %d / %d items"),
+				WindowLabel,
+				*FormatElapsedCompact(ElapsedSec),
+				WindowLabel,
+				Filtered.Num(),
+				AllItems.Num())));
+		}
+		else
+		{
+			ItemCountStatusText->SetText(FText::FromString(FString::Printf(
+				TEXT("%s avg  •  %d / %d items"),
+				WindowLabel,
+				Filtered.Num(),
+				AllItems.Num())));
+		}
 	}
 
 	// Auto-select first item if current selection is missing or unset.
@@ -1409,7 +1576,9 @@ void USinkMonitorInteractWidget::UpdateRowVisuals(
 	const FSinkableItemEntry& Entry,
 	bool bSelected)
 {
-	const bool bActive = Entry.CurrentItemsPerMin > 0.0f;
+	const float RatePerMin = Entry.GetItemsPerMin(AvgWindow);
+	const float PointsPerMin = Entry.GetPointsPerMin(AvgWindow);
+	const bool bActive = RatePerMin > 0.0f;
 	const FLinearColor BaseRowColor = (Row.RowIndex % 2 == 0) ? RowBgEvenColor : RowBgOddColor;
 
 	if (Row.RowBorder.IsValid())
@@ -1437,13 +1606,13 @@ void USinkMonitorInteractWidget::UpdateRowVisuals(
 	}
 	if (Row.RateText.IsValid())
 	{
-		Row.RateText->SetText(FText::FromString(FormatRatePerMin(Entry.CurrentItemsPerMin)));
+		Row.RateText->SetText(FText::FromString(FormatRatePerMin(RatePerMin)));
 		Row.RateText->SetColorAndOpacity(bActive ? ActiveMintColor : MutedTextColor);
 	}
 	if (Row.PointsPerMinText.IsValid())
 	{
 		Row.PointsPerMinText->SetText(FText::FromString(
-			bActive ? FormatIntWithCommas(FMath::RoundToInt64(Entry.CurrentPointsPerMin)) : TEXT("0")));
+			bActive ? FormatIntWithCommas(FMath::RoundToInt64(PointsPerMin)) : TEXT("0")));
 		Row.PointsPerMinText->SetColorAndOpacity(bActive ? FicsitOrangeColor : MutedTextColor);
 	}
 }
@@ -1569,7 +1738,7 @@ void USinkMonitorInteractWidget::RebuildOrUpdateRows(const TArray<FSinkableItemE
 					.Padding(FMargin(8.0f, 0.0f))
 					[
 						SNew(SBox)
-						.WidthOverride(100.0f)
+						.WidthOverride(112.0f)
 						.HAlign(HAlign_Right)
 						[
 							SAssignNew(Row.RateText, STextBlock)
@@ -1657,6 +1826,10 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 		PinButtonText->SetText(FText::FromString(SelectedEntry->bIsPinned ? TEXT("Pinned to Top") : TEXT("Pin to Top")));
 	}
 
+	const float SelectedRatePerMin = SelectedEntry->GetItemsPerMin(AvgWindow);
+	const float SelectedPointsPerMin = SelectedEntry->GetPointsPerMin(AvgWindow);
+	const bool bSelectedActive = SelectedRatePerMin > 0.0f;
+
 	if (DetailPointValueText.IsValid())
 	{
 		DetailPointValueText->SetText(FText::FromString(
@@ -1664,15 +1837,15 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 	}
 	if (DetailRatePerMinText.IsValid())
 	{
-		DetailRatePerMinText->SetText(FText::FromString(FormatRatePerMin(SelectedEntry->CurrentItemsPerMin)));
+		DetailRatePerMinText->SetText(FText::FromString(FormatRatePerMin(SelectedRatePerMin)));
 		DetailRatePerMinText->SetColorAndOpacity(
-			SelectedEntry->CurrentItemsPerMin > 0.0f ? ActiveMintColor : MutedTextColor);
+			bSelectedActive ? ActiveMintColor : MutedTextColor);
 	}
 	if (DetailPointsPerMinText.IsValid())
 	{
-		DetailPointsPerMinText->SetText(FText::FromString(FormatPointsPerMin(SelectedEntry->CurrentPointsPerMin)));
+		DetailPointsPerMinText->SetText(FText::FromString(FormatPointsPerMin(SelectedPointsPerMin)));
 		DetailPointsPerMinText->SetColorAndOpacity(
-			SelectedEntry->CurrentItemsPerMin > 0.0f ? FicsitOrangeColor : MutedTextColor);
+			bSelectedActive ? FicsitOrangeColor : MutedTextColor);
 	}
 	if (DetailSessionTotalText.IsValid())
 	{
@@ -1695,6 +1868,21 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 	{
 		Sources = Sub->GetActiveSinksForItem(SelectedEntry->ItemClass);
 	}
+
+	Sources.RemoveAll([this](const FSinkActiveSourceInfo& Info)
+	{
+		return Info.GetItemsPerMin(AvgWindow) <= 0.0f;
+	});
+	Sources.Sort([this](const FSinkActiveSourceInfo& A, const FSinkActiveSourceInfo& B)
+	{
+		const float RateA = A.GetItemsPerMin(AvgWindow);
+		const float RateB = B.GetItemsPerMin(AvgWindow);
+		if (!FMath::IsNearlyEqual(RateA, RateB, 0.05f))
+		{
+			return RateA > RateB;
+		}
+		return A.WorldLocation.X < B.WorldLocation.X;
+	});
 
 	if (DetailActiveSinksHeaderText.IsValid())
 	{
@@ -1724,6 +1912,7 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 	for (int32 i = 0; i < Sources.Num(); ++i)
 	{
 		const FSinkActiveSourceInfo& Info = Sources[i];
+		const float SourceRatePerMin = Info.GetItemsPerMin(AvgWindow);
 		const float DistMeters = bHasTerminalLoc
 			? FVector::Dist(TerminalLoc, Info.WorldLocation) * 0.01f
 			: 0.0f;
@@ -1768,7 +1957,7 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 							SNew(STextBlock)
 							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
 							.ColorAndOpacity(ActiveMintColor)
-							.Text(FText::FromString(FormatRatePerMin(Info.ItemsPerMin)))
+							.Text(FText::FromString(FormatRatePerMin(SourceRatePerMin)))
 						]
 					]
 					+ SVerticalBox::Slot()

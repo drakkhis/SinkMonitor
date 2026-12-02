@@ -1,4 +1,4 @@
-# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.2`)
+# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.3`)
 
 Use the fields below when creating or updating the mod listing on **https://ficsit.app/**.
 
@@ -30,7 +30,7 @@ Use the fields below when creating or updating the mod listing on **https://fics
 
 ### Features
 
-- **Real-Time Sink Telemetry (60s Rolling Window):** Tracks exact live **Items/min**, **Points/min**, **Session Total**, and save-persisted **Lifetime Total** for every item fed into any AWESOME Sink.
+- **Real-Time Sink Telemetry (1m / 5m / 10m Rolling Average):** Tracks exact **Items/min**, **Points/min**, **Session Total**, and save-persisted **Lifetime Total** across selectable `1m`, `5m`, and `10m` toolbar averaging windows for every item fed into any AWESOME Sink.
 - **Coupon Progress Strip & Live ETAs:** Displays points remaining to your next FICSIT Coupon, fill progress bar, and live ETA (`~Nm SSs`) at your current point rate for both the **Standard Track** and **Alien DNA Exploration Track**, plus printable **Coupons Ready**.
 - **Works With Vanilla & Modded Items:** Automatically discovers all sinkable solid items from the game's Resource Sink subsystem and modded item registry (`UModContentRegistry`), including items registered dynamically by other mods.
 - **Searchable, Filterable & Sortable UI:**
@@ -59,18 +59,24 @@ Use the fields below when creating or updating the mod listing on **https://fics
 
 ---
 
-## 3. Version Release Upload (`v0.1.2`)
+## 3. Version Release Upload (`v0.1.3`)
 
 - **Upload File:** [`dist/SinkMonitor.zip`](file:///mnt/Workspace/Antigravity/SatisfactorySinkMonitor/dist/SinkMonitor.zip) (`41 MB`)
-- **Archive SHA-256:** `a731890ede7c293cc04baed2a76af1fc5a206765ee43dd4a3c47aa1069d31327`
+- **Archive SHA-256:** `5463a50db863f7165b971637d9cf16af866a9dc9b2e9a5745519771eaf9af599`
 - **Targets Included:** `Windows` (Steam & EGS), `WindowsServer`, `LinuxServer`
-- **Version:** `0.1.2`
+- **Version:** `0.1.3`
 - **SML Dependency:** `^3.12.1` (`GameVersion >=520140`)
 - **Stability:** `Release`
 
 ### Release Notes / Changelog (Copy-Paste Markdown)
 
 ```markdown
+### v0.1.3 — Jitter Fix & Selectable 1m / 5m / 10m Rolling Averages
+
+- Replaced the incomplete-bucket 60-second counter with a **completed-bucket 10-minute ring buffer** tracking exact `1m`, `5m`, and `10m` rolling averages with session-elapsed warmup normalization — eliminating the 1-second sawtooth jitter on steady belts.
+- Added **`AVG: 1m | 5m | 10m`** selector buttons to the terminal toolbar (defaulting to `5m` and remembering your last choice), updating item rates, points/min, active filters, sorting, active AWESOME Sink lists, header totals, and Coupon ETAs consistently.
+- Throttled telemetry snapshots and UI refreshes to a calm `1.0s` completed-second cadence (keeping Pin and Reset instant) and added sort tie tolerances to stop closely-ranked rows from swapping positions.
+
 ### v0.1.2 — Satisfactory CL520140 / SML 3.12.1 Compatibility Fix
 
 - Rebuilt against **SML `3.12.1`** and **Satisfactory `CL520140`** to resolve an `IFGUseableInterface` vtable ABI shift (`GetDependantHighPriorityReplicationActors` added in `CL520140`) that prevented players from interacting with placed **AWESOME Sink Monitor Terminals**.

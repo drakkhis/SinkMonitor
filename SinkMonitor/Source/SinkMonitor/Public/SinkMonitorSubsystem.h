@@ -77,12 +77,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "SinkMonitor")
 	TArray<FSinkActiveSourceInfo> GetActiveSinksForItem(TSubclassOf<UFGItemDescriptor> ItemClass) const;
 
-	/** Computes aggregate Points/min, active item count, and active sink count. */
+	/** Computes aggregate Points/min, active item count, and active sink count (1m window). */
 	UFUNCTION(BlueprintPure, Category = "SinkMonitor")
 	void GetGlobalSummary(
 		float& OutTotalPointsPerMin,
 		int32& OutActiveItemCount,
 		int32& OutTotalActiveSinkCount) const;
+
+	/** Computes aggregate Points/min, active item count, and active sink count for AvgWindow. */
+	UFUNCTION(BlueprintPure, Category = "SinkMonitor")
+	void GetGlobalSummaryForWindow(
+		ESinkMonitorAvgWindow AvgWindow,
+		float& OutTotalPointsPerMin,
+		int32& OutActiveItemCount,
+		int32& OutTotalActiveSinkCount) const;
+
+	/** Returns total completed whole seconds elapsed in the current tracking session. */
+	UFUNCTION(BlueprintPure, Category = "SinkMonitor")
+	int32 GetSessionElapsedSeconds() const;
 
 	/** Toggles pinned/favorite state for ItemClass (routes via RCO on remote clients). */
 	UFUNCTION(BlueprintCallable, Category = "SinkMonitor")
@@ -158,7 +170,7 @@ private:
 	};
 
 	void DrainPendingSinkEvents();
-	void TickTrackersAndPruneSources(float DeltaSeconds);
+	bool TickTrackersAndPruneSources(float DeltaSeconds);
 	void RebuildReplicatedSnapshot();
 	void RebuildClientLookupCaches();
 	void RegisterCatalogItem(
@@ -192,6 +204,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedSources)
 	TArray<FSinkReplicatedSourceEntry> ReplicatedActiveSources;
+
+	UPROPERTY(Replicated)
+	int32 ReplicatedSessionElapsedSeconds = 0;
 
 	TMap<UClass*, FSinkReplicatedItemStat> ClientStatsCache;
 	TMap<UClass*, TArray<FSinkActiveSourceInfo>> ClientSourcesCache;

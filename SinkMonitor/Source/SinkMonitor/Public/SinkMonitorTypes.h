@@ -31,6 +31,17 @@ enum class ESinkMonitorSortMode : uint8
 };
 
 /**
+ * Averaging window options exposed in the AWESOME Sink Monitor terminal UI.
+ */
+UENUM(BlueprintType)
+enum class ESinkMonitorAvgWindow : uint8
+{
+	OneMinute UMETA(DisplayName = "1m Avg"),
+	FiveMinutes UMETA(DisplayName = "5m Avg"),
+	TenMinutes UMETA(DisplayName = "10m Avg")
+};
+
+/**
  * Telemetry snapshot for an individual AWESOME Sink currently consuming a selected item.
  */
 USTRUCT(BlueprintType)
@@ -45,7 +56,27 @@ struct SINKMONITOR_API FSinkActiveSourceInfo
 	float ItemsPerMin = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float SecondsSinceLastSunk = 0.0f;
+
+	float GetItemsPerMin(ESinkMonitorAvgWindow Window) const
+	{
+		switch (Window)
+		{
+		case ESinkMonitorAvgWindow::FiveMinutes:
+			return ItemsPerMin5m;
+		case ESinkMonitorAvgWindow::TenMinutes:
+			return ItemsPerMin10m;
+		case ESinkMonitorAvgWindow::OneMinute:
+		default:
+			return ItemsPerMin;
+		}
+	}
 };
 
 /**
@@ -72,7 +103,19 @@ struct SINKMONITOR_API FSinkableItemEntry
 	float CurrentItemsPerMin = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin10m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float CurrentPointsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float PointsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float PointsPerMin10m = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	int64 SessionTotalSunk = 0;
@@ -85,6 +128,34 @@ struct SINKMONITOR_API FSinkableItemEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	bool bIsPinned = false;
+
+	float GetItemsPerMin(ESinkMonitorAvgWindow Window) const
+	{
+		switch (Window)
+		{
+		case ESinkMonitorAvgWindow::FiveMinutes:
+			return ItemsPerMin5m;
+		case ESinkMonitorAvgWindow::TenMinutes:
+			return ItemsPerMin10m;
+		case ESinkMonitorAvgWindow::OneMinute:
+		default:
+			return CurrentItemsPerMin;
+		}
+	}
+
+	float GetPointsPerMin(ESinkMonitorAvgWindow Window) const
+	{
+		switch (Window)
+		{
+		case ESinkMonitorAvgWindow::FiveMinutes:
+			return PointsPerMin5m;
+		case ESinkMonitorAvgWindow::TenMinutes:
+			return PointsPerMin10m;
+		case ESinkMonitorAvgWindow::OneMinute:
+		default:
+			return CurrentPointsPerMin;
+		}
+	}
 };
 
 /**
@@ -100,6 +171,12 @@ struct SINKMONITOR_API FSinkReplicatedItemStat
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float CurrentItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin10m = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	int64 SessionTotalSunk = 0;
@@ -130,6 +207,12 @@ struct SINKMONITOR_API FSinkReplicatedSourceEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float ItemsPerMin = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin5m = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
+	float ItemsPerMin10m = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SinkMonitor")
 	float SecondsSinceLastSunk = 0.0f;
