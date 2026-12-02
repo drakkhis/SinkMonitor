@@ -1,6 +1,6 @@
 # AWESOME Sink Monitor (`SinkMonitor`) — Workspace Rules & Context
 
-This repository implements **AWESOME Sink Monitor (`SinkMonitor`)**, a Satisfactory `1.0+` mod built on **Satisfactory Mod Loader (`SML ^3.12.0`)** and **Unreal Engine `5.6.1-CSS`** (C++20). It adds the **AWESOME Sink Monitor Terminal**, an interactive buildable that opens a scrollable, searchable, sortable, and clickable telemetry interface tracking live `Items/min`, `Points/min`, session/lifetime totals, sink tracks, and active AWESOME Sinks across all vanilla and modded sinkable items.
+This repository implements **AWESOME Sink Monitor (`SinkMonitor`)**, a Satisfactory `1.0+` mod built on **Satisfactory Mod Loader (`SML ^3.12.1`)** and **Unreal Engine `5.6.1-CSS`** (C++20). It adds the **AWESOME Sink Monitor Terminal**, an interactive buildable that opens a scrollable, searchable, sortable, and clickable telemetry interface tracking live `Items/min`, `Points/min`, session/lifetime totals, sink tracks, and active AWESOME Sinks across all vanilla and modded sinkable items.
 
 *(Note: Keep `awesome_sink_monitor_antigravity_project_layout.md` intact as the original user specification.)*
 
@@ -11,7 +11,7 @@ This repository implements **AWESOME Sink Monitor (`SinkMonitor`)**, a Satisfact
 - **Workspace Root:** `/mnt/Workspace/Antigravity/SatisfactorySinkMonitor`
 - **Plugin Root:** `/mnt/Workspace/Antigravity/SatisfactorySinkMonitor/SinkMonitor`
 - **Unreal Engine `5.6.1-CSS`:** `/mnt/Workspace/UnrealEngineCSS` (includes `UnrealEditor-Cmd` with `PythonScriptPlugin` and `EditorScriptingUtilities` enabled in `FactoryGame.uproject`)
-- **Shared SML Starter Project (`SML 3.12.0`, `CL517554`):** `/mnt/Workspace/Antigravity/SatisfactorySpaceElevatorMOD/tools/SatisfactoryModLoader`
+- **Shared SML Starter Project (`SML 3.12.1`, `CL520140`):** `/mnt/Workspace/Antigravity/SatisfactorySpaceElevatorMOD/tools/SatisfactoryModLoader`
   - Plugin symlinked at `tools/SatisfactoryModLoader/Mods/SinkMonitor` -> `/mnt/Workspace/Antigravity/SatisfactorySinkMonitor/SinkMonitor`
   - Read-only `FactoryGame` headers: `tools/SatisfactoryModLoader/Source/FactoryGame/Public/`
   - Read-only `SML` headers: `tools/SatisfactoryModLoader/Mods/SML/Source/SML/Public/`
@@ -91,3 +91,5 @@ This repository implements **AWESOME Sink Monitor (`SinkMonitor`)**, a Satisfact
 - **[v0.1.1 — UE 5.6 `CloseDisregardForGC` CDO Rooting Rule]:**
   - Native C++ CDOs (`Default__SinkMonitorBuildingDescriptor`, `Default__SinkMonitorRecipe`, `Default__SinkMonitorSchematic`, `Default__SinkMonitorBuildable`) are allocated at startup inside Unreal's Disregard-for-GC pool, so GC never scans their `TObjectPtr` fields as roots.
   - Always register any post-startup `LoadObject`/`LoadClass` asset or dynamic subobject held by a native CDO with `FSinkMonitorModule::KeepAssetAlive(...)` (`FGCObject`-backed `FSinkMonitorAssetRooter`), and never clear `USinkMonitorInteractWidget::CachedIconTextures` until `ReleaseSlateResources()`.
+- **[v0.1.2 — CL520140 / SML 3.12.1 `IFGUseableInterface` Vtable Shift]:**
+  - `CL520140` added `GetDependantHighPriorityReplicationActors` to `IFGUseableInterface`, shifting all `_Implementation` slots down by `+1` (`+8` bytes). Any `AFGBuildable` subclass compiled against `CL517554` fails `IsUseable`/`ShouldBlockInteraction` silently on `CL520140`; always clean `SinkMonitor/Intermediate/Build` and rebuild against `SML ^3.12.1` (`GameVersion >=520140`) when `FactoryGame` interfaces change.

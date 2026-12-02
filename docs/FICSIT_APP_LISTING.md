@@ -1,4 +1,4 @@
-# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.1`)
+# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.2`)
 
 Use the fields below when creating or updating the mod listing on **https://ficsit.app/**.
 
@@ -59,18 +59,23 @@ Use the fields below when creating or updating the mod listing on **https://fics
 
 ---
 
-## 3. Version Release Upload (`v0.1.1`)
+## 3. Version Release Upload (`v0.1.2`)
 
 - **Upload File:** [`dist/SinkMonitor.zip`](file:///mnt/Workspace/Antigravity/SatisfactorySinkMonitor/dist/SinkMonitor.zip) (`41 MB`)
-- **Archive SHA-256:** `857ecbe6737ee558a1c12d16f27f2b4b3a607cff15899ecf4a4b41743538562f`
+- **Archive SHA-256:** `a731890ede7c293cc04baed2a76af1fc5a206765ee43dd4a3c47aa1069d31327`
 - **Targets Included:** `Windows` (Steam & EGS), `WindowsServer`, `LinuxServer`
-- **Version:** `0.1.1`
-- **SML Dependency:** `^3.12.0` (`GameVersion >=517554`)
-- **Stability:** `Beta` (or `Alpha`)
+- **Version:** `0.1.2`
+- **SML Dependency:** `^3.12.1` (`GameVersion >=520140`)
+- **Stability:** `Release`
 
 ### Release Notes / Changelog (Copy-Paste Markdown)
 
 ```markdown
+### v0.1.2 — Satisfactory CL520140 / SML 3.12.1 Compatibility Fix
+
+- Rebuilt against **SML `3.12.1`** and **Satisfactory `CL520140`** to resolve an `IFGUseableInterface` vtable ABI shift (`GetDependantHighPriorityReplicationActors` added in `CL520140`) that prevented players from interacting with placed **AWESOME Sink Monitor Terminals**.
+- Updated minimum mod metadata dependency to `SML ^3.12.1` (`GameVersion >=520140`).
+
 ### v0.1.1 — GC Crash Hotfix
 
 - Fixed a UE 5.6 `DisregardForGC` crash (`EXCEPTION_ACCESS_VIOLATION` inside `SImage::OnPaint` when opening the Build Menu **Special** tab after the ~61-second periodic garbage collection pass).
