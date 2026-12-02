@@ -1,4 +1,4 @@
-# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.3`)
+# ficsit.app (SMR) Submission Kit — AWESOME Sink Monitor (`v0.1.4`)
 
 Use the fields below when creating or updating the mod listing on **https://ficsit.app/**.
 
@@ -59,18 +59,23 @@ Use the fields below when creating or updating the mod listing on **https://fics
 
 ---
 
-## 3. Version Release Upload (`v0.1.3`)
+## 3. Version Release Upload (`v0.1.4`)
 
 - **Upload File:** [`dist/SinkMonitor.zip`](file:///mnt/Workspace/Antigravity/SatisfactorySinkMonitor/dist/SinkMonitor.zip) (`41 MB`)
-- **Archive SHA-256:** `5463a50db863f7165b971637d9cf16af866a9dc9b2e9a5745519771eaf9af599`
+- **Archive SHA-256:** `878d3f6dc2fabda74967af5fcb067f5238e5c99e77fb70038ab2cc9731b7e0d0`
 - **Targets Included:** `Windows` (Steam & EGS), `WindowsServer`, `LinuxServer`
-- **Version:** `0.1.3`
+- **Version:** `0.1.4`
 - **SML Dependency:** `^3.12.1` (`GameVersion >=520140`)
 - **Stability:** `Release`
 
 ### Release Notes / Changelog (Copy-Paste Markdown)
 
 ```markdown
+### v0.1.4 — Factory Clock Sync & Clean Belt Rate Display
+
+- Synced sink telemetry directly to Satisfactory's factory simulation clock (`IFGFactoryTickHandlerInterface::PostFactoryTick`) so 5-minute autosave pauses and frame hitches no longer skew rolling averages.
+- Added tight relative display snapping (`±0.15%`, capped at `±4.0`, for multiples of `10` at `>= 60/min`) so full-speed belts (e.g., Mk.6 `1,200/min` or Mk.5 `780/min`) read cleanly despite minor engine micro-loss, while leaving slow/fractional recipes and real shortfalls untouched and displaying `(raw ...)` in the detail inspector whenever snapped.
+
 ### v0.1.3 — Jitter Fix & Selectable 1m / 5m / 10m Rolling Averages
 
 - Replaced the incomplete-bucket 60-second counter with a **completed-bucket 10-minute ring buffer** tracking exact `1m`, `5m`, and `10m` rolling averages with session-elapsed warmup normalization — eliminating the 1-second sawtooth jitter on steady belts.

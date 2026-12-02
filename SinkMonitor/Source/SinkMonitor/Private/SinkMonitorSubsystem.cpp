@@ -111,6 +111,7 @@ void ASinkMonitorSubsystem::BeginPlay()
 		}
 		BindSchematicDelegate();
 		SyncTerminalSchematicUnlock();
+		TryRegisterFactoryTickHandler();
 		bReplicationDirty = true;
 		RebuildReplicatedSnapshot();
 	}
@@ -132,6 +133,8 @@ void ASinkMonitorSubsystem::BeginPlay()
 
 void ASinkMonitorSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UnregisterFactoryTickHandler();
+
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(DelayedSyncTimerHandle);
@@ -156,6 +159,75 @@ void ASinkMonitorSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+void ASinkMonitorSubsystem::TryRegisterFactoryTickHandler()
+{
+	if (!HasAuthority() || bFactoryTickHandlerRegistered)
+	{
+		return;
+	}
+
+	if (AFGBuildableSubsystem* BuildableSub = AFGBuildableSubsystem::Get(GetWorld()))
+	{
+		BuildableSub->AddFactoryTickHandler(this);
+		RegisteredBuildableSubsystem = BuildableSub;
+		bFactoryTickHandlerRegistered = true;
+	}
+}
+
+void ASinkMonitorSubsystem::UnregisterFactoryTickHandler()
+{
+	if (bFactoryTickHandlerRegistered)
+	{
+		if (AFGBuildableSubsystem* BuildableSub = RegisteredBuildableSubsystem.Get())
+		{
+			BuildableSub->RemoveFactoryTickHandler(this);
+		}
+		else if (AFGBuildableSubsystem* FallbackSub = AFGBuildableSubsystem::Get(GetWorld()))
+		{
+			FallbackSub->RemoveFactoryTickHandler(this);
+		}
+	}
+
+	RegisteredBuildableSubsystem.Reset();
+	bFactoryTickHandlerRegistered = false;
+	bHasReceivedFactoryTick = false;
+}
+
+void ASinkMonitorSubsystem::AdvanceSimulationStep(float DeltaSeconds)
+{
+	DrainPendingSinkEvents();
+	const bool bSecondCompleted = TickTrackersAndPruneSources(DeltaSeconds);
+
+	ReplicationAccumulatorSeconds += DeltaSeconds;
+	if (bSecondCompleted || ReplicationAccumulatorSeconds >= SinkMonitorReplicationIntervalSeconds || bReplicationDirty)
+	{
+		ReplicationAccumulatorSeconds = 0.0f;
+		bReplicationDirty = false;
+		RebuildReplicatedSnapshot();
+	}
+}
+
+void ASinkMonitorSubsystem::PostFactoryTick(AFGBuildableSubsystem* subsystem, float deltaTime)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bHasReceivedFactoryTick = true;
+
+	if (deltaTime > 0.0f && FMath::IsFinite(deltaTime))
+	{
+		AdvanceSimulationStep(deltaTime);
+	}
+	else if (bReplicationDirty)
+	{
+		ReplicationAccumulatorSeconds = 0.0f;
+		bReplicationDirty = false;
+		RebuildReplicatedSnapshot();
+	}
+}
+
 void ASinkMonitorSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -165,16 +237,20 @@ void ASinkMonitorSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
-	DrainPendingSinkEvents();
-	const bool bSecondCompleted = TickTrackersAndPruneSources(FMath::Clamp(DeltaTime, 0.0f, SinkMonitorMaxSimDeltaSeconds));
+	TryRegisterFactoryTickHandler();
 
-	ReplicationAccumulatorSeconds += DeltaTime;
-	if (bSecondCompleted || ReplicationAccumulatorSeconds >= SinkMonitorReplicationIntervalSeconds || bReplicationDirty)
+	if (bHasReceivedFactoryTick)
 	{
-		ReplicationAccumulatorSeconds = 0.0f;
-		bReplicationDirty = false;
-		RebuildReplicatedSnapshot();
+		if (bReplicationDirty)
+		{
+			ReplicationAccumulatorSeconds = 0.0f;
+			bReplicationDirty = false;
+			RebuildReplicatedSnapshot();
+		}
+		return;
 	}
+
+	AdvanceSimulationStep(FMath::Clamp(DeltaTime, 0.0f, SinkMonitorMaxSimDeltaSeconds));
 }
 
 void ASinkMonitorSubsystem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -1068,6 +1144,7 @@ void ASinkMonitorSubsystem::HandleDelayedInitSync()
 		}
 		BindSchematicDelegate();
 		SyncTerminalSchematicUnlock();
+		TryRegisterFactoryTickHandler();
 		bReplicationDirty = true;
 		RebuildReplicatedSnapshot();
 	}

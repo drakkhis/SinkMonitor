@@ -19,6 +19,36 @@ inline constexpr std::size_t kMaxRollingWindowSeconds = kLongWindowSeconds;
 /** Alias kept for compatibility with callers referencing the 1-minute window length. */
 inline constexpr std::size_t kRollingWindowSeconds = kShortWindowSeconds;
 
+inline constexpr double kDisplaySnapMinRate = 60.0;
+inline constexpr double kDisplaySnapStep = 10.0;
+inline constexpr double kDisplaySnapRelativeTolerance = 0.0015; // +/- 0.15%
+inline constexpr double kDisplaySnapMaxAbsDelta = 4.0;
+
+/**
+ * Snaps high-throughput display rates (>= 60/min) that fall within +/-0.15%
+ * (capped at +/-4.0 items/min) of a multiple of 10 (covering all Satisfactory
+ * belt tiers 60/120/270/480/780/1200 and their multiples) to that clean value.
+ * Leaves low/fractional rates and genuine shortfalls untouched.
+ */
+inline double SnapDisplayRatePerMin(double RawRate)
+{
+	if (!std::isfinite(RawRate) || RawRate <= 0.0)
+	{
+		return RawRate;
+	}
+	const double NearestTen = std::round(RawRate / kDisplaySnapStep) * kDisplaySnapStep;
+	if (NearestTen < kDisplaySnapMinRate)
+	{
+		return RawRate;
+	}
+	const double MaxDelta = std::min(NearestTen * kDisplaySnapRelativeTolerance, kDisplaySnapMaxAbsDelta);
+	if (std::abs(RawRate - NearestTen) <= MaxDelta)
+	{
+		return NearestTen;
+	}
+	return RawRate;
+}
+
 /**
  * Fixed-size 600-second (10-minute) completed-bucket ring buffer tracking exact
  * O(1) rolling sums for 1m (60s), 5m (300s), and 10m (600s) windows, plus

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Containers/Queue.h"
 #include "FGSaveInterface.h"
+#include "FGBuildableSubsystem.h"
 #include "SinkMonitorTypes.h"
 #include "SinkRateTracker.h"
 #include "Subsystem/ModSubsystem.h"
@@ -21,7 +22,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSinkMonitorStatsUpdated);
  * compact deltas to clients, and managing Tier 2 schematic auto-unlocks.
  */
 UCLASS(Blueprintable)
-class SINKMONITOR_API ASinkMonitorSubsystem : public AModSubsystem, public IFGSaveInterface
+class SINKMONITOR_API ASinkMonitorSubsystem
+	: public AModSubsystem
+	, public IFGSaveInterface
+	, public IFGFactoryTickHandlerInterface
 {
 	GENERATED_BODY()
 
@@ -54,6 +58,10 @@ public:
 	virtual bool NeedTransform_Implementation() override;
 	virtual bool ShouldSave_Implementation() const override;
 	//~ End IFGSaveInterface
+
+	//~ Begin IFGFactoryTickHandlerInterface
+	virtual void PostFactoryTick(AFGBuildableSubsystem* subsystem, float deltaTime) override;
+	//~ End IFGFactoryTickHandlerInterface
 
 	/** Enqueues one sunk item event from a Factory Tick worker thread without touching UObjects. */
 	void EnqueueSunkItemFromFactoryThread(
@@ -171,6 +179,9 @@ private:
 
 	void DrainPendingSinkEvents();
 	bool TickTrackersAndPruneSources(float DeltaSeconds);
+	void AdvanceSimulationStep(float DeltaSeconds);
+	void TryRegisterFactoryTickHandler();
+	void UnregisterFactoryTickHandler();
 	void RebuildReplicatedSnapshot();
 	void RebuildClientLookupCaches();
 	void RegisterCatalogItem(
@@ -218,8 +229,11 @@ private:
 	TArray<FSinkSavedItemRecord> SavedItemRecords;
 
 	FTimerHandle DelayedSyncTimerHandle;
+	TWeakObjectPtr<AFGBuildableSubsystem> RegisteredBuildableSubsystem;
 	float ReplicationAccumulatorSeconds = 0.0f;
 	bool bReplicationDirty = false;
 	bool bPendingSaveRestore = false;
 	bool bSchematicDelegateBound = false;
+	bool bFactoryTickHandlerRegistered = false;
+	bool bHasReceivedFactoryTick = false;
 };

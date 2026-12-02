@@ -262,6 +262,46 @@ void TestMultiKeyTrackerLockstepAndReset()
 	assert(Tracker.GetSessionCompletedSeconds() == 0);
 	std::cout << "PASS: TestMultiKeyTrackerLockstepAndReset\n";
 }
+
+void TestDisplayRateSnapping()
+{
+	using SinkMonitorCore::SnapDisplayRatePerMin;
+
+	// Non-positive and slow/fractional rates must remain untouched.
+	assert(NearlyEqual(SnapDisplayRatePerMin(0.0), 0.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(0.1), 0.1));
+	assert(NearlyEqual(SnapDisplayRatePerMin(0.5), 0.5));
+	assert(NearlyEqual(SnapDisplayRatePerMin(7.5), 7.5));
+	assert(NearlyEqual(SnapDisplayRatePerMin(22.5), 22.5));
+	assert(NearlyEqual(SnapDisplayRatePerMin(37.5), 37.5));
+	assert(NearlyEqual(SnapDisplayRatePerMin(59.5), 59.5));
+
+	// Belt tiers & multiples within +/-0.15% snap cleanly.
+	assert(NearlyEqual(SnapDisplayRatePerMin(59.95), 60.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(119.9), 120.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(269.7), 270.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(479.5), 480.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(779.0), 780.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1199.0), 1200.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1199.2), 1200.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1201.5), 1200.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(2398.0), 2400.0));
+
+	// Genuine shortfalls outside +/-0.15% remain untouched.
+	assert(NearlyEqual(SnapDisplayRatePerMin(59.8), 59.8));
+	assert(NearlyEqual(SnapDisplayRatePerMin(119.5), 119.5));
+	assert(NearlyEqual(SnapDisplayRatePerMin(478.0), 478.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(778.0), 778.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1195.0), 1195.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1190.0), 1190.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(1180.0), 1180.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(2390.0), 2390.0));
+
+	// High-rate absolute cap (+/- 4.0 max).
+	assert(NearlyEqual(SnapDisplayRatePerMin(4796.5), 4800.0));
+	assert(NearlyEqual(SnapDisplayRatePerMin(4805.0), 4805.0));
+	std::cout << "PASS: TestDisplayRateSnapping\n";
+}
 } // namespace
 
 int main()
@@ -272,6 +312,7 @@ int main()
 	TestLargeHitchAndFractionalTick();
 	TestInvalidInputsIgnored();
 	TestMultiKeyTrackerLockstepAndReset();
+	TestDisplayRateSnapping();
 	std::cout << "ALL TESTS PASSED\n";
 	return 0;
 }

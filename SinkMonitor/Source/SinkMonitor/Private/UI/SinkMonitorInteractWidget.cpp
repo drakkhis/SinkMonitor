@@ -8,6 +8,7 @@
 #include "InputCoreTypes.h"
 #include "Resources/FGItemDescriptor.h"
 #include "SinkMonitorSubsystem.h"
+#include "SinkRateTracker.h"
 #include "TimerManager.h"
 
 #if !UE_SERVER
@@ -124,6 +125,30 @@ FString FormatRatePerMin(float Rate)
 		return FString::Printf(TEXT("%s / min"), *FormatIntWithCommas(FMath::RoundToInt64(Rate)));
 	}
 	return FString::Printf(TEXT("%.1f / min"), Rate);
+}
+
+float GetDisplayRatePerMin(float RawRate)
+{
+	return static_cast<float>(SinkMonitorCore::SnapDisplayRatePerMin(static_cast<double>(RawRate)));
+}
+
+FString FormatCompactNumber(float Value)
+{
+	if (FMath::Abs(Value - FMath::RoundToFloat(Value)) < 0.05f)
+	{
+		return FormatIntWithCommas(FMath::RoundToInt64(Value));
+	}
+	return FString::Printf(TEXT("%.1f"), Value);
+}
+
+FString FormatDetailRatePerMin(float RawRate)
+{
+	const float DisplayRate = GetDisplayRatePerMin(RawRate);
+	if (FMath::Abs(DisplayRate - RawRate) >= 0.05f)
+	{
+		return FString::Printf(TEXT("%s  (raw %s)"), *FormatRatePerMin(DisplayRate), *FormatCompactNumber(RawRate));
+	}
+	return FormatRatePerMin(DisplayRate);
 }
 
 FString FormatPointsPerMin(float PointsPerMin)
@@ -1396,12 +1421,15 @@ void USinkMonitorInteractWidget::RefreshData()
 	int32 TotalActiveSinks = 0;
 	Sub->GetGlobalSummaryForWindow(AvgWindow, TotalPtsPerMin, ActiveItemCount, TotalActiveSinks);
 
+	float DisplayTotalPtsPerMin = 0.0f;
 	float StandardPtsPerMin = 0.0f;
 	float DnaPtsPerMin = 0.0f;
 	for (const FSinkableItemEntry& Entry : AllItems)
 	{
-		if (Entry.GetItemsPerMin(AvgWindow) > 0.0f)
+		const float RawItemRate = Entry.GetItemsPerMin(AvgWindow);
+		if (RawItemRate > 0.0f)
 		{
+			DisplayTotalPtsPerMin += GetDisplayRatePerMin(RawItemRate) * static_cast<float>(Entry.PointValue);
 			const float ItemPts = Entry.GetPointsPerMin(AvgWindow);
 			if (Entry.SinkTrack == EResourceSinkTrack::RST_Exploration)
 			{
@@ -1440,7 +1468,7 @@ void USinkMonitorInteractWidget::RefreshData()
 	{
 		HeaderSummaryText->SetText(FText::FromString(FString::Printf(
 			TEXT("%s  •  %d Active %s  •  %d Active %s"),
-			*FormatPointsPerMin(TotalPtsPerMin),
+			*FormatPointsPerMin(DisplayTotalPtsPerMin),
 			ActiveItemCount,
 			ActiveItemCount == 1 ? TEXT("Item") : TEXT("Items"),
 			TotalActiveSinks,
@@ -1481,8 +1509,8 @@ void USinkMonitorInteractWidget::RefreshData()
 		{
 		case ESinkMonitorSortMode::RateDesc:
 		{
-			const float RateA = A.GetItemsPerMin(AvgWindow);
-			const float RateB = B.GetItemsPerMin(AvgWindow);
+			const float RateA = GetDisplayRatePerMin(A.GetItemsPerMin(AvgWindow));
+			const float RateB = GetDisplayRatePerMin(B.GetItemsPerMin(AvgWindow));
 			if (!FMath::IsNearlyEqual(RateA, RateB, 0.05f))
 			{
 				return RateA > RateB;
@@ -1491,8 +1519,8 @@ void USinkMonitorInteractWidget::RefreshData()
 		}
 		case ESinkMonitorSortMode::PointsPerMinDesc:
 		{
-			const float PtsA = A.GetPointsPerMin(AvgWindow);
-			const float PtsB = B.GetPointsPerMin(AvgWindow);
+			const float PtsA = GetDisplayRatePerMin(A.GetItemsPerMin(AvgWindow)) * static_cast<float>(A.PointValue);
+			const float PtsB = GetDisplayRatePerMin(B.GetItemsPerMin(AvgWindow)) * static_cast<float>(B.PointValue);
 			if (!FMath::IsNearlyEqual(PtsA, PtsB, 0.5f))
 			{
 				return PtsA > PtsB;
@@ -1576,9 +1604,10 @@ void USinkMonitorInteractWidget::UpdateRowVisuals(
 	const FSinkableItemEntry& Entry,
 	bool bSelected)
 {
-	const float RatePerMin = Entry.GetItemsPerMin(AvgWindow);
-	const float PointsPerMin = Entry.GetPointsPerMin(AvgWindow);
-	const bool bActive = RatePerMin > 0.0f;
+	const float RawRatePerMin = Entry.GetItemsPerMin(AvgWindow);
+	const float DisplayRatePerMin = GetDisplayRatePerMin(RawRatePerMin);
+	const float DisplayPointsPerMin = DisplayRatePerMin * static_cast<float>(Entry.PointValue);
+	const bool bActive = RawRatePerMin > 0.0f;
 	const FLinearColor BaseRowColor = (Row.RowIndex % 2 == 0) ? RowBgEvenColor : RowBgOddColor;
 
 	if (Row.RowBorder.IsValid())
@@ -1606,13 +1635,13 @@ void USinkMonitorInteractWidget::UpdateRowVisuals(
 	}
 	if (Row.RateText.IsValid())
 	{
-		Row.RateText->SetText(FText::FromString(FormatRatePerMin(RatePerMin)));
+		Row.RateText->SetText(FText::FromString(FormatRatePerMin(DisplayRatePerMin)));
 		Row.RateText->SetColorAndOpacity(bActive ? ActiveMintColor : MutedTextColor);
 	}
 	if (Row.PointsPerMinText.IsValid())
 	{
 		Row.PointsPerMinText->SetText(FText::FromString(
-			bActive ? FormatIntWithCommas(FMath::RoundToInt64(PointsPerMin)) : TEXT("0")));
+			bActive ? FormatIntWithCommas(FMath::RoundToInt64(DisplayPointsPerMin)) : TEXT("0")));
 		Row.PointsPerMinText->SetColorAndOpacity(bActive ? FicsitOrangeColor : MutedTextColor);
 	}
 }
@@ -1826,9 +1855,10 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 		PinButtonText->SetText(FText::FromString(SelectedEntry->bIsPinned ? TEXT("Pinned to Top") : TEXT("Pin to Top")));
 	}
 
-	const float SelectedRatePerMin = SelectedEntry->GetItemsPerMin(AvgWindow);
-	const float SelectedPointsPerMin = SelectedEntry->GetPointsPerMin(AvgWindow);
-	const bool bSelectedActive = SelectedRatePerMin > 0.0f;
+	const float SelectedRawRate = SelectedEntry->GetItemsPerMin(AvgWindow);
+	const float SelectedDisplayRate = GetDisplayRatePerMin(SelectedRawRate);
+	const float SelectedDisplayPoints = SelectedDisplayRate * static_cast<float>(SelectedEntry->PointValue);
+	const bool bSelectedActive = SelectedRawRate > 0.0f;
 
 	if (DetailPointValueText.IsValid())
 	{
@@ -1837,13 +1867,13 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 	}
 	if (DetailRatePerMinText.IsValid())
 	{
-		DetailRatePerMinText->SetText(FText::FromString(FormatRatePerMin(SelectedRatePerMin)));
+		DetailRatePerMinText->SetText(FText::FromString(FormatDetailRatePerMin(SelectedRawRate)));
 		DetailRatePerMinText->SetColorAndOpacity(
 			bSelectedActive ? ActiveMintColor : MutedTextColor);
 	}
 	if (DetailPointsPerMinText.IsValid())
 	{
-		DetailPointsPerMinText->SetText(FText::FromString(FormatPointsPerMin(SelectedPointsPerMin)));
+		DetailPointsPerMinText->SetText(FText::FromString(FormatPointsPerMin(SelectedDisplayPoints)));
 		DetailPointsPerMinText->SetColorAndOpacity(
 			bSelectedActive ? FicsitOrangeColor : MutedTextColor);
 	}
@@ -1875,8 +1905,8 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 	});
 	Sources.Sort([this](const FSinkActiveSourceInfo& A, const FSinkActiveSourceInfo& B)
 	{
-		const float RateA = A.GetItemsPerMin(AvgWindow);
-		const float RateB = B.GetItemsPerMin(AvgWindow);
+		const float RateA = GetDisplayRatePerMin(A.GetItemsPerMin(AvgWindow));
+		const float RateB = GetDisplayRatePerMin(B.GetItemsPerMin(AvgWindow));
 		if (!FMath::IsNearlyEqual(RateA, RateB, 0.05f))
 		{
 			return RateA > RateB;
@@ -1957,7 +1987,7 @@ void USinkMonitorInteractWidget::UpdateDetailPanel(const TArray<FSinkableItemEnt
 							SNew(STextBlock)
 							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
 							.ColorAndOpacity(ActiveMintColor)
-							.Text(FText::FromString(FormatRatePerMin(SourceRatePerMin)))
+							.Text(FText::FromString(FormatRatePerMin(GetDisplayRatePerMin(SourceRatePerMin))))
 						]
 					]
 					+ SVerticalBox::Slot()
